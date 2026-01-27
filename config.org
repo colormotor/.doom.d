@@ -2188,6 +2188,14 @@ Also issues when loading, with a need to manually require ~ob-jupyter~ (see ; ht
 )
 #+end_src
 
+
+And now again ~No org-babel-execute function for jupyter-python!~... Trying this https://github.com/doomemacs/doomemacs/issues/7354
+#+begin_src emacs-lisp
+(with-eval-after-load 'ob-jupyter
+ (org-babel-jupyter-aliases-from-kernelspecs))
+#+end_src
+
+
 *** Setup popup position
 #+begin_src emacs-lisp
 (set-popup-rule! "\*jupyter-repl...*" :side 'right :size .50 :vslot 2 :ttl nil :quit nil)
@@ -2333,6 +2341,7 @@ Key bindings, see [[https://github.com/lummm/config/blob/909da5468267902277b5389
 #+end_src
 
 ** Ox-ipynb
+
 Allows to export notebooks from Org: [[https://github.com/jkitchin/ox-ipynb]].
 #+begin_src emacs-lisp
 (use-package! ox-ipynb)
