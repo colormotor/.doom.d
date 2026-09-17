@@ -1,6 +1,6 @@
 #+AUTHOR: Daniel Berio
 #+EMAIL: drand48@gmail.com
-#+PROPERTY: header-args :emacs-lisp :tangle yes :cache yes :results silent :comments link :exports code
+#+PROPERTY: header-args:emacs-lisp :tangle yes :cache yes :results silent :comments link :exports code
 
 
 #+begin_src emacs-lisp
@@ -61,6 +61,11 @@ Some existing literate configurations to get inspiration from
 
 
 * Editor configuration
+** Autosave
+#+begin_src emacs-lisp
+(setq auto-save-default t
+      make-backup-files t)
+#+end_src
 ** Splash screen
 See https://discourse.doomemacs.org/t/how-to-change-your-splash-screen/57
 
@@ -87,6 +92,10 @@ Setting the following to ~1~ completely blocks Emacs:
 (setq  scroll-conservatively 0) ; Seems to a void annoying jumping?
 #+end_src
 
+** Mac delay with SPC
+#+begin_src emacs-lisp
+;(setq which-key-idle-delay 0.5)
+#+end_src
 ** Fonts
 Doom exposes five (optional) variables for controlling fonts in Doom. Here
 are the three important ones:
@@ -128,12 +137,12 @@ I like to switch around between these:
 ;; (setq doom-theme 'doom-snazzy) ; kinda nice ++
 ;; (setq doom-theme 'doom-rouge) ; kinda nice maybe
 ;; (setq doom-theme 'doom-nord) ; very gray
-;;
 ;;(setq doom-theme 'doom-manegarm) ; freddy kruger
-(setq doom-theme 'doom-sourcerer) ; nice stuff
+;(setq doom-theme 'doom-sourcerer) ; nice stuff
 ;;(setq doom-theme 'doom-meltbus) ; too black and white
-;; (setq doom-theme 'doom-city-lights) ; nice greenish blue
-;; (setq doom-theme 'doom-challenger-deep) ; nice
+;;(setq doom-theme 'doom-city-lights) ; nice  greenish blue
+;(setq doom-theme 'wheatgrass) ; nice  greenish blue
+;(setq doom-theme 'doom-challenger-deep) ; nice
 ;; (setq doom-theme 'doom-sourcerer) ; nice gray/purple
 ;; (setq doom-theme 'doom-tomorrow-night)
 ;; (setq doom-theme 'doom-gruvbox) ; brown/orange
@@ -147,11 +156,97 @@ I like to switch around between these:
 ;; (load-theme doom-theme t) ;'doom-snazzy)
 #+end_src
 
+#+begin_src emacs-lisp
+(setq my/curated-themes
+  '(
+    doom-dark+      ; maria says ok
+    doom-ayu-dark
+    doom-nord-aurora
+    doom-bluloco-dark
+    doom-sourcerer  ; dark - nice
+    ;doom-1337       ; dark
+    ;wombat          ; grey
+    ;doom-badger     ; dark-grey
+    ;doom-pine       ; dark-green
+    doom-Iosvkem    ; Grey pink stuff
+    doom-gruvbox    ; grey
+    doom-old-hope   ; Nice - dark
+    doom-monokai-pro ; grey nice
+    doom-tokyo-night ; pruplish dark
+    doom-oceanic-next ; teal
+    doom-operandi-tinted ; light tinted pink
+    leuven          ; light 
+   )
+  ;"Curated list of themes I actually like."
+  )
+
+(defun my/select-curated-theme ()
+  "Select and load a theme from `my/curated-themes' with live preview."
+  (interactive)
+  (let ((orig-theme (car custom-enabled-themes)))
+    ;; Temporarily override the function that lists all themes
+    (cl-letf (((symbol-function 'custom-available-themes)
+               (lambda () my/curated-themes)))
+      (call-interactively #'consult-theme))
+    
+    ;; Update doom-theme if a new theme was successfully loaded
+    (let ((final-theme (car custom-enabled-themes)))
+      (when (and final-theme (not (eq final-theme orig-theme)))
+        (setq doom-theme final-theme)
+        (customize-save-variable 'doom-theme final-theme))))) ; save to disk
+
+(map! :leader :desc "Load curated theme" "t t" #'my/select-curated-theme)
+
+#+end_src
+
+
 This determines the style of line numbers in effect. If set to ~nil~, line
 numbers are disabled. For relative line numbers, set this to ~relative~.
 #+begin_src emacs-lisp
 (setq display-line-numbers-type t)
 #+end_src
+
+*** Issues with cursor color
+Since updating emacs + doom + MacOS, I get a black cursor for dark themes. Really annoying, asking the bot overlords to fix:
+
+#+begin_src emacs-lisp
+(defun my/adaptive-cursor-color (&optional frame)
+  "Set cursor color based on the theme's background mode.
+Ensures the frame parameter, cursor face, and evil state variables are all in sync."
+  (let* ((f (or frame (selected-frame)))
+         ;; Force Emacs to recalculate background-mode based on the current theme
+         (bg-mode (with-selected-frame f
+                    (frame-set-background-mode f)
+                    (frame-parameter f 'background-mode)))
+         (dark-p (eq bg-mode 'dark))
+         (cursor-color (if dark-p "#ffffff" "#222222")))
+    
+    ;; 1. Set the frame parameter
+    (set-frame-parameter f 'cursor-color cursor-color)
+    
+    ;; 2. Set the cursor face (prevents themes from forcing black)
+    (set-face-background 'cursor cursor-color f)
+    
+    ;; 3. Update Evil's cursor state variables dynamically
+    (when (featurep 'evil)
+      (setq evil-normal-state-cursor (list 'box cursor-color)
+            evil-insert-state-cursor (list 'bar cursor-color)
+            evil-visual-state-cursor (list 'hollow cursor-color))
+      ;; Force refresh in current buffer if evil is active
+      (when (bound-and-true-p evil-local-mode)
+        (when (fboundp 'evil-refresh-cursor)
+          (evil-refresh-cursor))))))
+
+;; Hook into all possible theme load and frame creation events
+(add-hook 'after-load-theme-hook #'my/adaptive-cursor-color)
+(add-hook 'doom-load-theme-hook #'my/adaptive-cursor-color)
+(add-hook 'after-make-frame-functions #'my/adaptive-cursor-color)
+
+;; Run at startup and once more after idle to win any load-order races
+(my/adaptive-cursor-color)
+(run-with-idle-timer 0.5 nil #'my/adaptive-cursor-color)
+#+end_src
+
 
 *** No menu bar?
 I am (was) using [[https://github.com/koekeishiya/yabai][Yabai]] on MacOS for window management.
@@ -183,10 +278,59 @@ brew install emacs-plus --with-no-titlebar --with-native-comp
 #+end_src
 
 *** Completion
-Ivy has this absurd thing that it does not let you unselect a completion, making it impossible to save a filename that is partially equal to an existing one...
+Ivy (disabled) has this absurd thing that it does not let you unselect a completion, making it impossible to save a filename that is partially equal to an existing one...
 #+begin_src emacs-lisp
-(setq ivy-use-selectable-prompt t)
+;(setq ivy-use-selectable-prompt t)
 #+end_src
+
+
+**** Company (disabled)
+From https://tecosaur.github.io/emacs-config/config.html
+#+begin_src emacs-lisp
+;; (after! company
+;;   (setq company-idle-delay 0.1
+;;         company-minimum-prefix-length 2
+;;         company-tooltip-idle-delay 0.5)
+;;   (setq company-show-numbers t)
+;;   (add-hook 'evil-normal-state-entry-hook #'company-abort)
+;;   (setq company-global-modes '(not org-mode))
+;;   ) ;; make aborting less annoying.
+#+end_src
+
+#+begin_src emacs-lisp
+;; (package! company :disable t)
+#+end_src
+
+**** Corfu
+From [[https://github.com/robbert-vdh/dotfiles/blob/282b5393f54ecea91c8ad004cdf417b6e1ad24d2/modules/emacs/doom/config.org#corfu][here]]:
+#+begin_src emacs-lisp
+(after! vertico
+  (setq vertico-count 10))
+
+;; (use-package! corfu
+;;   ;:config
+;;   ;(global-corfu-mode)
+;;   :custom
+;;   (corfu-auto t)
+;;   (corfu-cycle t)
+;;   (corfu-auto-delay 0.5)
+;; )
+;(after! corfu
+;  (global-corfu-mode))
+(after! corfu
+  ;; Preselect first candidate so TAB immediately has something to insert
+  (setq corfu-preselect 'first
+        corfu-auto-delay 0.2)  ; popup is up before you reach for TAB
+  ;; setup tab completion 
+  ;; need to map to specify insert mode or it gets overidden
+  (map! :map corfu-map
+        :i "TAB"     #'corfu-insert   ; char 9 slot
+        :i [tab]     #'corfu-insert   ; <tab> function-key slot (GUI)
+        :i "<up>"    #'corfu-previous
+        :i "<down>"  #'corfu-next)
+)
+#+end_src
+
 
 **** Vertico
 Vertico directory from https://www.rousette.org.uk/archives/hi-ho-hi-ho-it-s-back-to-doom-i-go/
@@ -343,8 +487,8 @@ Some key bindings I am used to
 ;; Use C-u, C-d also in insert mode
 (global-set-key (kbd "C-u") nil)
 (global-set-key (kbd "C-d") nil)
-(global-set-key (kbd "C-u") 'evil-scroll-up)
-(global-set-key (kbd "C-d") 'evil-scroll-down)
+;(global-set-key (kbd "C-u") 'evil-scroll-up)
+;(global-set-key (kbd "C-d") 'evil-scroll-down)
 (global-set-key (kbd "C-e") 'move-end-of-line)
 (global-set-key (kbd "s-/") 'evilnc-comment-or-uncomment-lines)
 
@@ -420,6 +564,14 @@ With Evil mode and insert active, shift selection uses word boundaries that is r
 (define-key evil-insert-state-map (kbd "C-S-<left>")  nil)
 (define-key evil-insert-state-map (kbd "S-<right>") nil)
 (define-key evil-insert-state-map (kbd "S-<left>")  nil)
+#+end_src
+
+*** Evil interferes with transients
+#+begin_src emacs-lisp
+(with-eval-after-load 'transient
+  (define-key transient-map [escape] 'transient-quit-one)
+  ;; Force transient popups to use standard Emacs bindings instead of Evil
+  (evil-set-initial-state 'transient-edit-mode 'emacs))
 #+end_src
 *** Keybinding notes
 Note that from insert mode it is possible to ~C-o~ and then use for one time any
@@ -566,7 +718,10 @@ https://github.com/doomemacs/doomemacs/issues/3609
 ;; (add-variable-watcher 'delete-selection-mode #'watch-delsel)
 #+end_src
 
-
+Want to keep undo-fu active despite potential local quit (see this [[https://www.reddit.com/r/emacs/comments/1l01la3/is_emacs_undo_different_from_normal_undo/][reddit thread]].
+#+begin_src emacs-lisp
+(setq undo-fu-ignore-keyboard-quit t)
+#+end_src
 ** Undo
 Do not keep undo history after quit (see [[https://github.com/hlissner/doom-emacs/issues/1407][this]]). Ditched...
 Undo-tree is cool, but unfortunately *once in while it will mess up the undo history!*. This is rare,
@@ -654,6 +809,12 @@ On mac some icons don't seem to workaround, this is a fix
 (with-eval-after-load 'org-modern
   (setq org-modern-star
         '("◉" "○" "●" "◈" "◇" "◆" "▸" "▹" "•")))
+#+end_src
+
+*** Issue, code blocks remain "executed" even if not
+#+begin_src emacs-lisp
+(after! org
+  (setq org-element-use-cache nil))
 #+end_src
 
 *** Issue: (autoload 'org-eldoc-get-src-lang "org-eldoc")
@@ -1016,7 +1177,8 @@ Make latex preview not freeze emacs (seems to work only with Emacs2.9+)
 #+end_src
 
 *** Latex export (org)
-Export html with latex macros ([[https://emacs.stackexchange.com/questions/54703/exporting-latex-commands-to-html-mathjax]])
+
+**** Export html with latex macros ([[https://emacs.stackexchange.com/questions/54703/exporting-latex-commands-to-html-mathjax]])
 #+begin_src emacs-lisp
 ;;;###autoload
 (with-eval-after-load "org"
@@ -1038,6 +1200,30 @@ Export html with latex macros ([[https://emacs.stackexchange.com/questions/54703
    "\n#+HTML_HEAD_EXTRA: <div style=\"display: none\"> \\(\n"
    (prefix-all-lines "#+HTML_HEAD_EXTRA: " body)
    "\n#+HTML_HEAD_EXTRA: \\)</div>\n"))
+#+end_src
+**** Syntax highlighting on export
+Needs minted package
+#+begin_src emacs-lisp
+(after! ox-latex
+    (add-to-list 'org-latex-packages-alist '("" "minted"))
+    (setq org-latex-listings 'minted)
+
+    ;; Add the shell-escape flag
+    (setq org-latex-pdf-process '(
+                                "pdflatex -shell-escape -interaction nonstopmode -output-directory %o %f"
+                                ;; "bibtex %b"
+                                "pdflatex -shell-escape -interaction nonstopmode -output-directory %o %f"
+                                "pdflatex -shell-escape -interaction nonstopmode -output-directory %o %f"
+                                ))
+
+    ;; Sample minted options.
+    (setq org-latex-minted-options '(
+                                    ;("frame" "lines")
+                                    ("fontsize" "\\scriptsize")
+                                    ; ("xleftmargin" "\\parindent")
+                                    ("linenos" "")
+                                    ))
+)
 #+end_src
 
 ** Org Roam
@@ -1163,7 +1349,7 @@ From https://emacs.stackexchange.com/questions/10504/understanding-scheduled-in-
 (setq org-agenda-files '("~/Dropbox/org/"))
 
 (after! org
-    (setq! +org-capture-todo-file (expand-file-name "todo.org" org-directory)
+    (setopt +org-capture-todo-file (expand-file-name "todo.org" org-directory)
            +org-capture-projects-file (expand-file-name "projects.org" org-directory)
            +org-capture-notes-file (expand-file-name "notes.org" org-directory)
            +org-capture-journal-file (expand-file-name "journal.org" org-directory)
@@ -1303,7 +1489,7 @@ https://orgmode.org/worg/org-tutorials/org-google-sync.html
   (setq org-icalendar-timezone "Europe/London")
   (setq org-icalendar-combined-agenda-file "~/Dropbox/org/export.ics") ;; See ~/.doom.d/bin/export_calendar
   ;; Add scheduled and deadline to calendar
-  (setq! org-icalendar-include-todo t
+  (setopt org-icalendar-include-todo t
          org-icalendar-use-deadline '(event-if-todo event-if-not-todo todo-due)
          org-icalendar-use-scheduled '(event-if-todo event-if-not-todo todo-start))
   ;;; define tags that should be excluded
@@ -1350,8 +1536,9 @@ Switching to this from Org-ref. See [[https://blog.tecosaur.com/tmio/2021-07-31-
 Keep zotero and a global bib file synched:
 #+begin_src emacs-lisp
 (after! citar
-  (setq org-cite-global-bibliography '("~/Dropbox/orgroam/zotero-biblio.bib"))
-  (setq! citar-bibliography '("~/Dropbox/orgroam/zotero-biblio.bib"))
+  (setq-default org-cite-global-bibliography '("~/Dropbox/orgroam/zotero-biblio.bib"))
+  ;(setq! citar-bibliography '("~/Dropbox/orgroam/zotero-biblio.bib"))
+  (setq-default citar-bibliography '("~/Dropbox/orgroam/zotero-biblio.bib"))
   (setq citar-notes-paths '("~/Dropbox/orgroam"))
   )
 
@@ -1521,6 +1708,20 @@ I typically want to open the notebook to test it, but the ~my-ipynb-export-to-ip
     (ox-ipynb-export-to-ipynb-file-and-open)))
 
 #+end_src
+** Workarounds
+*** Yasnippet
+Sometimes, yasnippet will randomly stop working in org mode, maybe this is a workaround?
+From: https://github.com/doomemacs/core/issues/7733
+#+begin_src emacs-lisp
+(map! :map org-mode-map
+      :after yasnippet
+      ;; Retain org-mode's native TAB functionality but allow yas-expand when a snippet is available
+      :nvi [tab]        yas-maybe-expand
+      ;; Optionally, bind other keys for snippet navigation
+      :nvi "C-c n"      #'yas-next-field
+      :nvi "C-c p"      #'yas-prev-field)
+#+end_src
+
 * Magit (git)
 
 Defo the best git client out there.
@@ -1582,7 +1783,7 @@ To view pdfs first time need to:
 ** Config
 Workaround for new emacs/doom not automatically setting the correct mode for LaTex on startup (see [[https://github.com/doomemacs/doomemacs/issues/8191][issue]]).
 #+begin_src emacs-lisp
-(setq major-mode-remap-alist major-mode-remap-defaults)
+;(setq major-mode-remap-alist major-mode-remap-defaults)
 #+end_src
 Setup
 #+begin_src emacs-lisp
@@ -1661,6 +1862,7 @@ Use the "SPC-m-@" to insert citations (like org mode)
       :desc "Insert citation" "@" #'citar-insert-citation
 )
 #+end_src
+
 
 ** Issues
 Trying to get rid of the ~epdfinfo: Destination not found~ error.
@@ -1806,13 +2008,13 @@ and end of line for latex
 Testing both chatgpt-shell (for chat sessions) and GPTel (for integration)
 ** keybindings
 #+begin_src emacs-lisp
-(map! :leader
-      (:prefix ("l" . "LLM")
-       :desc "Chatgpt shell" "c" #'chatgpt-shell
-       :desc "GPTel Menu" "g" #'gptel-menu
-       :desc "GPTel Send" "s" #'gptel-send
-       :desc "GPTel Quick" "q" #'gptel)
-)
+;; (map! :leader
+;;       (:prefix ("l" . "LLM")
+;;        :desc "Chatgpt shell" "c" #'chatgpt-shell
+;;        :desc "GPTel Menu" "g" #'gptel-menu
+;;        :desc "GPTel Send" "s" #'gptel-send
+;;        :desc "GPTel Quick" "q" #'gptel)
+;; )
 #+end_src
 
 ** chatgpt-shell
@@ -1834,82 +2036,158 @@ Stole this from [[https://github.com/dylanbmorgan/xxh-plugin-prerun-dotfiles/tre
 Pretty mindblowing demo: [[https://www.youtube.com/watch?v=bsRnh_brggM]]
 
 Extend the following to allow choice between Ollama (select a model that runs fast on M1 macs) and deepseek (existing config)
-#+begin_src emacs-lisp
-(use-package! gptel
-  :config
-  ;; Set up DeepSeek as the default backend
-  (setq gptel-backend
-        (gptel-make-deepseek "DeepSeek"
-          :host "api.deepseek.com"
-          :key (or (getenv "DEEPSEEK_API_KEY")
-                   "your-api-key-here") ; Fallback, but use env var for security
-          :models '(deepseek-chat)
-          :stream t))
-  (setq gptel-default-mode 'org-mode)
-  ;; Set default model
-  (setq gptel-model '(deepseek-chat)) ;"deepseek-chat")
-  (setq max-mini-window-height 1) ; Avoids bug with rewrite?
-  (setq gptel--system-message "You are a large language model living in Emacs and a helpful assistant. Respond concisely. When generating Jupyter Python code blocks, always use `#+BEGIN_SRC jupyter-python :session py` for the block definition, unless otherwise specified.")
-
-  ;; Optional: Customize other settings
-  ;; (setq gptel-temperature 0.7
-  ;;       gptel-max-tokens 4096
-  ;;       gptel-system-message "You are a helpful AI assistant.")
-)
-
-(defun my/gptel-send-context-aware ()
-  "Send region or heading to GPTel, fallback to org-ctrl-c-ctrl-c."
-  (interactive)
-  (cond
-   ((region-active-p) (gptel-send (region-beginning) (region-end)))
-   ((org-at-heading-p) (gptel-send))
-   (t (call-interactively 'org-ctrl-c-ctrl-c))))
-
-;; Only override in gptel-mode
-(define-key gptel-mode-map (kbd "C-c C-c") 'my/gptel-send-context-aware)
-
-#+end_src
-
 
 #+begin_src emacs-lisp
-(use-package! gptel
+(after! gptel ;(use-package! gptel
   :config
-  ;; Set up multiple backends
   (setq gptel-backends
         (list
-         (gptel-make-deepseek "DeepSeek"
+         (gptel-make-openai "Moonshot"
+           :host "api.moonshot.ai"
+           :key (or (getenv "KIMI_API_KEY")
+                    "your-deepseek-api-key-here")
+           :models '((kimi-k3 :capabilities (media tool-use json url)
+                              :mime-types
+	                      ("application/pdf" "image/jpeg" "image/png" "image/gif" "image/webp"))
+                      kimi-k2.7-code kimi-k2.6)
+           ;:models '(kimi-latest kimi-k2-0711-preview)
+           :stream t
+           :request-params '(:tools [(:type "builtin_function" :function (:name "$web_search"))])
+         )
+          (gptel-make-openai "Zai"
+           :host "api.z.ai"
+           :protocol "https"
+           :endpoint "/api/paas/v4/chat/completions"
+           :key (or (getenv "ZAI_API_KEY")
+                    "your-deepseek-api-key-here")
+           :models '(
+                     GLM-5.3
+                     GLM-5.2
+              GLM-5.1
+              GLM-4.7
+              GLM-4.5-air)
+           ;:models '(kimi-latest kimi-k2-0711-preview)
+           :stream t
+           ;; :request-params '(:tools [(:type "builtin_function" :function (:name "$web_search"))])
+         )
+         (gptel-make-openai "DeepSeek"
            :host "api.deepseek.com"
            :key (or (getenv "DEEPSEEK_API_KEY")
                     "your-deepseek-api-key-here")
-           :models '(deepseek-chat)
+           ;:models '(deepseek-chat deepseek-reasoner)
+           :models '(deepseek-v4-flash deepseek-v4-pro)
            :stream t)
          (gptel-make-ollama "Ollama"
            :host "localhost:11434"
            :models '("llama3.2:1b" "llama3.2:3b" "phi3:mini" "qwen2.5:0.5b")
            :stream t)))
 
+    ;; Only expose the web-search tool stub in actual gptel chat buffers using Moonshot.
+  ;; (defun my/gptel-set-backend-tools ()
+  ;;   (if (and gptel-backend
+  ;;            (string= (gptel-backend-name gptel-backend) "Moonshot"))
+  ;;       (setq-local gptel-tools
+  ;;                   (list (gptel-make-tool
+  ;;                          :name "$web_search"
+  ;;                          :function (lambda (&optional search_result)
+  ;;                                      (json-serialize `(:search_result ,search_result)))
+  ;;                          :description "Moonshot builtin web search."
+  ;;                          :args '((:name "search_result" :type object :optional t))
+  ;;                          :category "web")))
+  ;;     (setq-local gptel-tools nil)))
+
+  (setq gptel-tools
+      (list
+       (gptel-make-tool
+             :name "$web_search"
+             :function (lambda (&optional search_result)
+                         (json-serialize
+                          `(:search_result ,search_result)))
+             :description "Moonshot builtin web search. Only usable by moonshot model (kimi), ignore this if you are not."
+             :args '((:name "search_result" :type object :optional t))
+             :category "web")
+       
+       ;; (gptel-make-tool
+       ;;  :name "$web_search"
+       ;;  :function #'+gptel-web-search
+       ;;  :description "Search the web and return the top results with URLs and \
+       ;;  snippets. Use for anything current, or any fact that needs a source."
+       ;;  :args '((:name "query" :type string :description "The search query."))
+       ;;  :category "web")
+       )
+    )
+  
+  ;; (unless (gptel-get-tool "$web_search")
+  ;;   (gptel-make-tool
+  ;;    :name "$web_search"
+  ;;    :function (lambda (&optional search_result)
+  ;;                (json-serialize `(:search_result ,search_result)))
+  ;;    :description "Moonshot builtin web search (echo args back)."
+  ;;    :args '((:name "search_result" :type object :optional t))
+  ;;    :category "web")))
+
+  (add-hook 'gptel-mode-hook #'my/gptel-set-backend-tools)
+
   ;; Set default backend (can be changed with gptel-set-backend)
   (setq gptel-backend (car gptel-backends))
   (setq gptel-default-mode 'org-mode)
-
+  (setq gptel-include-reasoning "*gptel-reasoning*")
+  (setq gptel-track-media t)
+  ;(setq gptel-include-reasoning f)
   ;; Set default model based on backend
   (defun my/gptel-set-default-model ()
     "Set default model based on current backend."
     (cond
+     ((string= (gptel-backend-name gptel-backend) "Moonshot")
+      (setq gptel-model 'kimi-k3)
+      )
+     ((string= (gptel-backend-name gptel-backend) "Zai")
+      (setq gptel-model 'GLM-5.2)
+      )
      ((string= (gptel-backend-name gptel-backend) "DeepSeek")
-      (setq gptel-model 'deepseek-chat))
+      (setq gptel-model 'deepseek-v4-pro)
+      ;(setq gptel-model 'deepseek-v4-flash)
+      ;(setq gptel-model 'deepseek-reasoner)
+      )
      ((string= (gptel-backend-name gptel-backend) "Ollama")
       (setq gptel-model "llama3.2:1b")))) ; Fastest M1 model
 
   (my/gptel-set-default-model)
 
-  (setq gptel--system-message "You are a large language model living in Emacs and a helpful assistant. Respond concisely. When generating Jupyter Python code blocks, always use `#+BEGIN_SRC jupyter-python :session py` for the block definition, unless otherwise specified.")
+  ;; Keybindings
+  (define-key gptel-mode-map (kbd "C-c C-c") 'my/gptel-send-context-aware)
+  (define-key gptel-mode-map (kbd "C-c C-b") 'my/gptel-switch-backend)
+
+  
+  (setq gptel-directives
+        '((default . "You are a large language model living in Emacs and a helpful   assistant. Respond concisely.")
+          (coding . "You are a large language model and a careful programmer. Provide code and only code as output without any additional text, prompt or note.")
+          (python . "You are a large language model and an expert Python programmer. Don't use typing in your code and respond to the questions carefully and concisely.")
+          (writing . "You are a large language model and a writing assistant. Respond concisely.")
+          (emacs . "You are an expert elisp and emacs customization, particularly using Doom emacs. Respond concisely.")
+          (chat . "You are a large language model and a conversation partner. Respond concisely.")
+          (review . "Review the following code/text. Point out bugs, style issues and improvements concisely.")
+          (math . "You are an expert in numerical methods, optimization, graph theory and curve generation. You are also an expert Python progammer. Respond to the questions carefully and concisely.")
+        )
+  )
+
+  ;; Keep your original default behavior when no directive is chosen
+  (setq gptel--system-message (alist-get 'default gptel-directives))
+
+  (gptel-make-preset 'coding-only
+    :description "Zai GLM-5.2 with coding directive"
+    :backend "Zai"
+    :model 'GLM-5.2
+    :system-message "You are a large language model and a careful programmer. Provide code and only code as output without any additional text, prompt or note"
+    
+  ) 
 
   ;; Optional: Customize other settings
   ;; (setq gptel-temperature 0.7
   ;;       gptel-max-tokens 4096
   ;;       gptel-system-message "You are a helpful AI assistant.")
 )
+
 
 (defun my/gptel-switch-backend ()
   "Interactively switch between GPTel backends."
@@ -1931,13 +2209,36 @@ Extend the following to allow choice between Ollama (select a model that runs fa
    ((org-at-heading-p) (gptel-send))
    (t (call-interactively 'org-ctrl-c-ctrl-c))))
 
-;; Keybindings
-(define-key gptel-mode-map (kbd "C-c C-c") 'my/gptel-send-context-aware)
-(define-key gptel-mode-map (kbd "C-c C-b") 'my/gptel-switch-backend)
-
 #+end_src
 
 
+** Disable enter for response
+#+begin_src emacs-lisp
+(with-eval-after-load 'gptel
+  (define-key gptel-mode-map (kbd "C-c RET") nil)
+  (define-key gptel-mode-map (kbd "<insert-state> <return>") nil)
+  (define-key gptel-mode-map (kbd "<insert-state> RET") nil))
+#+end_src
+
+** Add recent files
+#+begin_src emacs-lisp
+(defun gptel-add-recent-file ()
+  "Prompt for a file from `recentf-list` and add it to `gptel` context."
+  (interactive)
+  (if-let ((file (completing-read "Add recent file to gptel: " recentf-list nil t)))
+      (progn
+        (gptel-add-file file)
+        (message "Added to gptel context: %s" file))
+    (user-error "No file selected")))
+
+#+end_src
+
+** Testing auto commit messages with gptel
+#+begin_src emacs-lisp
+;; (use-package gptel-magit
+;;   :ensure t
+;;   :hook (magit-mode . gptel-magit-install))
+#+end_src
 * Coding
 #+begin_src emacs-lisp
 (setq flycheck-checker-error-threshold 2500)
@@ -1960,124 +2261,142 @@ Extend the following to allow choice between Ollama (select a model that runs fa
 #+end_src
 
 ** Polymode
-*** Enable org/md comments in Python
-Code written by ChatGPT. Allows to write comments that get fontified with the syntax
+*** Enable org/md comments in Python 
+
+Using bot overlords to try getting org-fontication inside triple quote comments of these kinds
 #+begin_example
-#%% [org]
-'''
+"""org
 Some org mode stuff
-'''
+"""
 #+end_example
 or
 #+begin_example
-#%% [md]
-'''
-Some MD stuff
-'''
+"""org
+Some org mode stuff
+"""
 #+end_example
 
 #+begin_src emacs-lisp
-;;; --- Compact polymode for [org] + [md] cells in Python ---
+;; (use-package polymode
+;;   :ensure t
+;;   :config
+;;   ;; (define-hostmode my/poly-python-hostmode
+;;   ;;   :mode (if (and (fboundp 'treesit-available-p) (treesit-available-p))
+;;   ;;             'python-ts-mode
+;;   ;;           'python-mode))
+;;   (define-hostmode my/poly-python-hostmode
+;;     :mode 'python-mode) 
+;;   (define-innermode my/poly-python-markdown-innermode
+;;     :mode 'markdown-mode
+;;     :name "Markdown Cell"
+;;     :head-matcher (rx bol ?# (0+ blank) "%%" (0+ blank)
+;;                       (? "[" (or "markdown" "md") "]")
+;;                       (* nonl) ?\n
+;;                       (0+ blank) (? (any "rR"))
+;;                       (or "\"\"\"" "'''") (* nonl) ?\n)
+;;     :tail-matcher (rx bol (0+ blank) (or "\"\"\"" "'''") (* nonl) ?\n)
+;;     :head-mode 'host
+;;     :tail-mode 'host
+;;     :head-adjust-face `(:background ,(doom-color 'bg-alt) :extend t)
+;;     :adjust-face nil)
 
-;; Org submode without indentation (only inside islands)
-(define-derived-mode org-noindent-mode org-mode "OrgNoIndent"
-  (setq-local org-adapt-indentation nil
-              org-startup-indented nil
-              electric-indent-inhibit t
-              indent-line-function #'indent-relative)
-  (ignore-errors (org-indent-mode -1))
-  (electric-indent-local-mode -1))
+;;   (define-polymode my/poly-python-mode
+;;     :hostmode 'my/poly-python-hostmode
+;;     :innermodes '(my/poly-python-markdown-innermode))
 
-(use-package! polymode
-  :defer t
-  :config
-  ;; Hosts
-  (define-hostmode poly-python-hostmode    :mode 'python-mode)
-  (define-hostmode poly-python-ts-hostmode :mode 'python-ts-mode)
+;;   ;; Guard: polymode re-runs the host mode during init; without this the
+;;   ;; hook can re-trigger the polymode recursively.
+;;   (defun my/poly-python-maybe-enable ()
+;;     (unless (bound-and-true-p polymode-mode)
+;;       (my/poly-python-mode)))
 
-  ;; ---- Helpers (DRY) ----
-  (defun my/poly--build-head (tags)
-    "Build head matcher: '#%% [TAGS]' (+ optional blanks) + opening '''/\"\"\"."
-    (concat
-     "^[ \t]*# ?%%[ \t]*\\[" (regexp-opt tags) "\\][^\n\r]*\\(?:\n\\|\r\n\\)"
-     "\\(?:[ \t]*\\(?:\n\\|\r\n\\)\\)*"
-     "[ \t]*\\(?:\"\"\"\\|'''\\)[ \t]*\\(?:\\n\\|\\r\\n\\)?"))
-
-  (defconst my/poly--tail "^[ \t]*\\(?:\"\"\"\\|'''\\)[ \t]*$") ; closing quotes
-  (defconst my/poly--enable-pattern "^[ \t]*# ?%%[ \t]*\\[\\(org\\|md\\|markdown\\)\\]")
-
-  ;; ---- Innermodes ----
-  (define-innermode poly-python-org-innermode
-    :mode 'org-noindent-mode
-    :head-matcher (my/poly--build-head '("org"))
-    :tail-matcher my/poly--tail
-    :head-mode 'host :tail-mode 'host)
-
-  (define-innermode poly-python-md-innermode
-    :mode 'markdown-mode
-    :head-matcher (my/poly--build-head '("md" "markdown"))
-    :tail-matcher my/poly--tail
-    :head-mode 'host :tail-mode 'host)
-
-  ;; ---- Single polymode that includes BOTH innermodes ----
-  (define-polymode poly-python+jupy-mixed
-    :hostmode 'poly-python-hostmode
-    :innermodes '(poly-python-org-innermode poly-python-md-innermode))
-  (define-polymode poly-python-ts+jupy-mixed
-    :hostmode 'poly-python-ts-hostmode
-    :innermodes '(poly-python-org-innermode poly-python-md-innermode))
-
-  ;; Auto-enable only when buffer contains a matching header.
-  ;; => bare "#%%" or "# %%" remain plain Python (code by default).
-  (defun my/py-maybe-enable-poly-jupy ()
-    (when (save-excursion
-            (save-restriction
-              (widen) (goto-char (point-min))
-              (re-search-forward my/poly--enable-pattern 4000 t)))
-      (if (derived-mode-p 'python-ts-mode)
-          (poly-python-ts+jupy-mixed)
-        (poly-python+jupy-mixed))))
-
-  (add-hook 'python-mode-hook    #'my/py-maybe-enable-poly-jupy)
-  (add-hook 'python-ts-mode-hook #'my/py-maybe-enable-poly-jupy))
-
-;;; --- Optional: smoother yasnippet interaction (tiny + DRY) ---
-(with-eval-after-load 'yasnippet
-  (defvar-local my/poly-lock-was-on nil)
-  (add-hook 'yas-before-expand-snippet-hook
-            (lambda () (when (boundp 'poly-lock-mode)
-                         (setq my/poly-lock-was-on poly-lock-mode)
-                         (when poly-lock-mode (poly-lock-mode -1)))))
-  (add-hook 'yas-after-exit-snippet-hook
-            (lambda () (when (and (boundp 'poly-lock-mode) my/poly-lock-was-on)
-                         (poly-lock-mode 1)))))
-
+;;   :hook ((python-mode python-ts-mode) . my/poly-python-maybe-enable))
 #+end_src
 
-This does not play well with Yasnippet since fontification starts early
 #+begin_src emacs-lisp
-;;; Pause poly/jit/font-lock while yas expands (prevents lockups)
-(with-eval-after-load 'yasnippet
-  (defun my/yas--with-fontification-paused (fn &rest args)
-    (let* ((had-poly (and (boundp 'poly-lock-mode) poly-lock-mode))
-           (had-jit  (and (fboundp 'jit-lock-mode)
-                          (boundp 'jit-lock-mode) (symbol-value 'jit-lock-mode)))
-           (had-fl   font-lock-mode))
-      (unwind-protect
-          (progn
-            (when had-poly (poly-lock-mode -1))
-            (when had-jit  (jit-lock-mode -1))
-            (when had-fl   (font-lock-mode -1))
-            (apply fn args))
-        (when had-fl   (font-lock-mode 1))
-        (when (fboundp 'jit-lock-mode) (when had-jit  (jit-lock-mode 1)))
-        (when (boundp 'poly-lock-mode) (when had-poly (poly-lock-mode 1))))))
+;; ;;; Org/Markdown fontification inside python triple-quoted strings
 
-  ;; Wrap both yas entry points
-  (advice-add 'yas-expand-snippet :around #'my/yas--with-fontification-paused)
-  (advice-add 'yas-insert-snippet :around #'my/yas--with-fontification-paused))
+;; ;; ---- entry points (no deps; safe on python hooks before org loads) ----
+;; (defconst +py/poly-head-re
+;;   "^[ \t]*\\(?:[rR]\\)?\\(?:\"\"\"\\|'''\\)[ \t]*\\(?:org\\|markdown\\|md\\)[ \t]*$")
 
+;; (defun +py/poly-enable ()
+;;   "Fontify magic triple-quoted strings in this python buffer as org/markdown."
+;;   (interactive)
+;;   (require 'org) ; triggers the `after! org' block that defines the poly modes
+;;   (unless (fboundp 'poly-python+org-mode)
+;;     (user-error "polymode missing: add (package! polymode) to packages.el, then doom sync"))
+;;   (if (derived-mode-p 'python-ts-mode)
+;;       (poly-python-ts+org-mode)
+;;     (poly-python+org-mode)))
+
+;; (defun +py/poly-maybe-enable ()
+;;   (when (and (not (bound-and-true-p polymode-mode))
+;;              (save-excursion
+;;                (save-restriction
+;;                  (widen) (goto-char (point-min))
+;;                  (re-search-forward +py/poly-head-re nil t))))
+;;     (+py/poly-enable)))
+
+;; (add-hook 'python-mode-hook #'+py/poly-maybe-enable)
+;; (add-hook 'python-ts-mode-hook #'+py/poly-maybe-enable)
+
+;; ;; ---- chunk/host definitions (needs org loaded for keymap parent) ----
+;; (after! org
+;;   (require 'polymode)
+
+;;   ;; Org font-lock without Doom's org-mode-hook add-ons (org-modern, fragtog,
+;;   ;; appear, evil-org...), which misbehave inside narrowed chunk buffers.
+;;   ;; The buffer-local nil binding blocks the global org-mode-hook too
+;;   ;; (body runs before the deferred mode hooks fire).
+;;   (define-derived-mode poly-org-mode org-mode "PolyOrg"
+;;     (setq-local org-mode-hook nil)
+;;     (setq-local org-adapt-indentation nil
+;;                 org-startup-indented nil
+;;                 electric-indent-inhibit t
+;;                 indent-line-function #'indent-relative)
+;;     (electric-indent-local-mode -1)
+;;     (ignore-errors (org-indent-mode -1))
+;;     (define-key poly-org-mode-map (kbd "TAB") #'indent-relative)
+;;     (define-key poly-org-mode-map [tab] #'indent-relative))
+
+;;   (add-hook 'poly-org-mode-hook
+;;             (lambda () (when (bound-and-true-p yas-minor-mode)
+;;                          (yas-minor-mode -1))))
+
+;;   (defconst +py/poly-org-head-re
+;;     "^[ \t]*\\(?:[rR]\\)?\\(?:\"\"\"\\|'''\\)[ \t]*org[ \t]*$")
+;;   (defconst +py/poly-md-head-re
+;;     "^[ \t]*\\(?:[rR]\\)?\\(?:\"\"\"\\|'''\\)[ \t]*\\(?:markdown\\|md\\)[ \t]*$")
+;;   (defconst +py/poly-tail-re
+;;     "^[ \t]*\\(?:\"\"\"\\|'''\\)[ \t]*$")
+
+;;   (define-hostmode poly-python-hostmode :mode 'python-mode)
+;;   (define-hostmode poly-python-ts-hostmode :mode 'python-ts-mode)
+
+;;   (define-innermode +poly-py-org-innermode
+;;     :mode 'poly-org-mode
+;;     :head-matcher +py/poly-org-head-re
+;;     :tail-matcher +py/poly-tail-re
+;;     :head-mode 'host
+;;     :tail-mode 'host)
+
+;;   (define-innermode +poly-py-md-innermode
+;;     :mode (if (fboundp 'markdown-mode) 'markdown-mode 'text-mode)
+;;     :head-matcher +py/poly-md-head-re
+;;     :tail-matcher +py/poly-tail-re
+;;     :head-mode 'host
+;;     :tail-mode 'host)
+
+;;   (define-polymode poly-python+org-mode
+;;     :hostmode 'poly-python-hostmode
+;;     :innermodes '(+poly-py-org-innermode +poly-py-md-innermode))
+
+;;   (define-polymode poly-python-ts+org-mode
+;;     :hostmode 'poly-python-ts-hostmode
+;;     :innermodes '(+poly-py-org-innermode +poly-py-md-innermode)))
 #+end_src
+
 ** Jupytext setup (broken)
 #+begin_src emacs-lisp
 ;; (use-package! mmm-mode
@@ -2137,6 +2456,7 @@ Some links in regard:
 ; https://github.com/emacs-jupyter/jupyter/issues/306
 (after! org
         ; (require 'ob-jupyter)
+        (require 'org-tempo) ; Requied for <el
         (org-babel-do-load-languages
         'org-babel-load-languages
         '((emacs-lisp . t)
@@ -2144,7 +2464,7 @@ Some links in regard:
         (octave . t)
         (jupyter . t)))
         (setq org-babel-default-header-args:jupyter-python '((:async . "no")
-                                                             (:kernel . "python3")
+                                                             (:kernel . "calligraph")
                                                              (:var . "orgdir=(file-name-directory (buffer-file-name))")
                                                              ))
 )
@@ -2159,11 +2479,21 @@ Also issues when loading, with a need to manually require ~ob-jupyter~ (see ; ht
 )
 #+end_src
 
-
-And now again ~No org-babel-execute function for jupyter-python!~... Trying this https://github.com/doomemacs/doomemacs/issues/7354
+[[https://github.com/emacs-jupyter/jupyter/issues/607][Issue]] after new version of org
 #+begin_src emacs-lisp
-(with-eval-after-load 'ob-jupyter
- (org-babel-jupyter-aliases-from-kernelspecs))
+  (defun my/jupyter-org-results-drawer-pre-blank-fix (element)
+    "Advice to ensure the RESULTS drawer has a :pre-blank 0 property.
+This prevents 'wrong-type-argument wholenump nil' errors in newer Org versions."
+    (if (and element (eq (org-element-type element) 'drawer))
+        (progn
+          (org-element-put-property element :pre-blank 0)
+          element)
+      element))
+  (advice-add 'jupyter-org-results-drawer 
+              :filter-return 
+              #'my/jupyter-org-results-drawer-pre-blank-fix)
+
+;(org-element-put-property element :post-blank 1)
 #+end_src
 
 
@@ -2173,6 +2503,45 @@ And now again ~No org-babel-execute function for jupyter-python!~... Trying this
 #+end_src
 
 *** Workarounds
+**** Issue with overlays getting stuck
+Last solution works from https://github.com/emacs-jupyter/jupyter/issues/538
+#+begin_src emacs-lisp
+ (defun jupyter-org-remove-overlay ()
+      "Remove read-only src block overlay jupyter sometimes leaves after execution."
+      (interactive)
+      (let (begin end)
+        (if (region-active-p)
+            (setq begin (region-beginning)
+                  end (region-end))
+          (let ((el (org-element-at-point)))
+            (setq begin (org-element-property :begin el)
+                  end (org-element-property :end el))))
+        (remove-overlays begin end 'jupyter t)))
+
+    (defun jupyter-org-abort-block ()
+      "Abort running jupyter block."
+      (interactive)
+      (jupyter-org-abort (jupyter-org-request-at-point)))
+
+    (defun jupyter-org-abort-block-all ()
+      (interactive)
+      (org-with-wide-buffer
+       (goto-char (point-min))
+       (while (org-babel-next-src-block)
+         (ignore-errors
+           (jupyter-org-abort-block)
+           (jupyter-org-remove-overlay)))))
+#+end_src
+**** Issue with repl getting stuck with pdb
+#+begin_src emacs-lisp
+(defun jupyter-repl-reset-scroll ()
+  "Force-recenter the Jupyter REPL buffer and clear display artifacts."
+  (interactive)
+  (when (derived-mode-p 'jupyter-repl-mode)
+    (set-window-start (selected-window) (point-max))
+    (recenter -1)
+    (redraw-display)))
+#+end_src
 **** Corfu + EIN
 Jupyter seems use EIN under the hood, which messes with corfu for completion:
 #+begin_src emacs-lisp
@@ -2249,6 +2618,21 @@ https://github.com/nnicandro/emacs-jupyter/issues/366#issuecomment-985730376
 (add-hook 'org-babel-after-execute-hook #'display-ansi-colors)
 #+end_src
 
+*** Debugging in org
+Debugging does not work in org mode, but it does in the REPL. Send code in current code cell to the REPL for debugging
+#+begin_src emacs-lisp
+(defun jupyter-send-block-to-repl (&optional no-pop)
+  "Send the src block at point to its Jupyter REPL (pdb-friendly)."
+  (interactive "P")
+  (let ((body (org-babel-expand-src-block
+               nil (org-babel-get-src-block-info 'no-eval))))
+    (unless body (user-error "Not in a source block"))
+    (jupyter-org-with-src-block-client
+     (jupyter-eval-string body)
+     (unless no-pop
+       (pop-to-buffer (oref jupyter-current-client buffer))))))
+#+end_src
+
 *** Spyder-like experience
 Here I try to tweak emacs jupyter to behave more like [[https://www.spyder-ide.org][Spyder]] (my second favourite) or VS codemirror_mode.
 
@@ -2287,6 +2671,7 @@ with ~jupyter-execute-last~.
       (jupyter-eval-string last-executed-cell)
       (deactivate-mark)
       )))
+
 
 (defun jupyter-execute-last()
   (interactive)
@@ -2449,178 +2834,129 @@ If this is the case, formatting will extend to all subdirectories. To disable it
 #+begin_src emacs-lisp
 ;; (set-formatter! 'ruff '("ruff" "format" "-"))
 ;; ;(set-formatter! 'latexindent '("latexindent" "-g" "/dev/null"))
-(with-eval-after-load 'eglot
-   (add-to-list 'eglot-server-programs
-                '(python-ts-mode . ("ruff-lsp"))))
+;; (with-eval-after-load 'eglot
+;;    (add-to-list 'eglot-server-programs
+;;                 '(python-ts-mode . ("ruff-lsp"))))
 
-(use-package! flycheck
-  :config
-  (flycheck-define-checker python-ruff
-    "A Python syntax and style checker using Ruff."
-    :command ("ruff" "check" "--quiet" "--stdin-filename" source-original "-")
-    :standard-input t
-    :error-patterns
-    ((error line-start (file-name) ":" line ":" (optional column ":") " "
-            (or "E" "F" "W") (id (one-or-more (not (any " "))))
-            " " (message) line-end))
-    :modes (python-mode))
-  (add-to-list 'flycheck-checkers 'python-ruff)
-  ;; Prefer Ruff over others
-  (setq flycheck-checker 'python-ruff))
+;; (use-package! flycheck
+;;   :config
+;;   (flycheck-define-checker python-ruff
+;;     "A Python syntax and style checker using Ruff."
+;;     :command ("ruff" "check" "--quiet" "--stdin-filename" source-original "-")
+;;     :standard-input t
+;;     :error-patterns
+;;     ((error line-start (file-name) ":" line ":" (optional column ":") " "
+;;             (or "E" "F" "W") (id (one-or-more (not (any " "))))
+;;             " " (message) line-end))
+;;     :modes (python-mode))
+;;   (add-to-list 'flycheck-checkers 'python-ruff)
+;;   ;; Prefer Ruff over others
+;;   (setq flycheck-checker 'python-ruff))
+#+end_src
+
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'python
+ (set-formatter! 'ruff :modes '(python-mode python-ts-mode)))
 #+end_src
 
 ** Completion
-*** Company (disabled)
-From https://tecosaur.github.io/emacs-config/config.html
+*** (TESTING) minuet
+A copilot-like LLM driven completion engine
 #+begin_src emacs-lisp
-;; (after! company
-;;   (setq company-idle-delay 0.1
-;;         company-minimum-prefix-length 2
-;;         company-tooltip-idle-delay 0.5)
-;;   (setq company-show-numbers t)
-;;   (add-hook 'evil-normal-state-entry-hook #'company-abort)
-;;   (setq company-global-modes '(not org-mode))
-;;   ) ;; make aborting less annoying.
+(use-package minuet
+    :bind
+    (("M-y" . #'minuet-complete-with-minibuffer) ;; use minibuffer for completion
+     ("M-i" . #'minuet-show-suggestion) ;; use overlay for completion
+     ("C-c m" . #'minuet-configure-provider)
+     :map minuet-active-mode-map
+     ;; These keymaps activate only when a minuet suggestion is displayed in the current buffer
+     ("M-p" . #'minuet-previous-suggestion) ;; invoke completion or cycle to next completion
+     ("M-n" . #'minuet-next-suggestion) ;; invoke completion or cycle to previous completion
+     ("M-A" . #'minuet-accept-suggestion) ;; accept whole completion
+     ;; Accept the first line of completion, or N lines with a numeric-prefix:
+     ;; e.g. C-u 2 M-a will accepts 2 lines of completion.
+     ("M-a" . #'minuet-accept-suggestion-line)
+     ("M-e" . #'minuet-dismiss-suggestion))
+    :init
+    (add-hook 'prog-mode-hook #'minuet-auto-suggestion-mode)
+    :config
+    (setq minuet-provider 'openai-fim-compatible)
+
+    (setq minuet-n-completions 1) ; recommended for Local LLM for resource saving
+    ;; I recommend beginning with a small context window size and incrementally
+    ;; expanding it, depending on your local computing power. A context window
+    ;; of 512, serves as an good starting point to estimate your computing
+    ;; power. Once you have a reliable estimate of your local computing power,
+    ;; you should adjust the context window to a larger value.
+    (setq minuet-context-window 512)
+    (plist-put minuet-openai-fim-compatible-options :end-point "http://localhost:11434/v1/completions")
+    ;; an arbitrary non-null environment variable as placeholder.
+    ;; For Windows users, TERM may not be present in environment variables.
+    ;; Consider using APPDATA instead.
+    (plist-put minuet-openai-fim-compatible-options :name "Ollama")
+    (plist-put minuet-openai-fim-compatible-options :api-key "TERM")
+    (plist-put minuet-openai-fim-compatible-options :model "qwen2.5-coder:1.5b-base")
+
+    (minuet-set-optional-options minuet-openai-fim-compatible-options :max_tokens 56)
+
+    (setq minuet-auto-suggestion-debounce-delay 0.4) ;; Wait 400ms after you pause typing
+    (setq minuet-auto-suggestion-throttle-delay 0.8) ;; Limit how often requests fire
+
+    ;; Llama.cpp does not support the `suffix` option in FIM completion.
+    ;; Therefore, we must disable it and manually populate the special
+    ;; tokens required for FIM completion.
+    (minuet-set-nested-plist minuet-openai-fim-compatible-options nil :template :suffix)
+    (minuet-set-optional-options
+     minuet-openai-fim-compatible-options
+     :prompt
+     (defun minuet-llama-cpp-fim-qwen-prompt-function (ctx)
+         (format "<|fim_prefix|>%s\n%s<|fim_suffix|>%s<|fim_middle|>"
+                 (plist-get ctx :language-and-tab)
+                 (plist-get ctx :before-cursor)
+                 (plist-get ctx :after-cursor)))
+     :template)
+)
 #+end_src
-
+*** Ty for Python priority
+Based on this [[https://www.reddit.com/r/emacs/comments/1pkan2e/yet_another_post_about_eglot_python_ruff_lsp/][reddit post]] using [[https://github.com/joaotavora/rassumfrassum][rassumfrassum]]
 #+begin_src emacs-lisp
-;(package! company :disable t)
-#+end_src
+(use-package! eglot
+  :config
+   (setq
+         ;eglot-autoreconnect nil
+         eglot-max-file-watches 1000
+         eglot-watch-files-outside-project-root nil)
 
-*** Cofu
-From [[https://github.com/robbert-vdh/dotfiles/blob/282b5393f54ecea91c8ad004cdf417b6e1ad24d2/modules/emacs/doom/config.org#corfu][here]]:
-#+begin_src emacs-lisp
-(after! vertico
-  (setq vertico-count 10))
+   (add-to-list 'eglot-server-programs
+               '(python-base-mode . ("rass" "python") ))
+)
 
-(use-package! corfu
-  :init
-  (global-corfu-mode)
-  :custom
-  (corfu-auto t)
-  (corfu-cycle t)
-  (corfu-auto-delay 0.01)
-  )
-#+end_src
-
-
-*** Copilot
-#+begin_src emacs-lisp
-;; accept completion from copilot and fallback to company
-;; Copilot: inline ghost text
-;; (use-package! copilot
-;;  :hook (prog-mode . copilot-mode)
-;;  :bind
-;;  (
-;;   ("C-<return>"        . copilot-accept-completion)
-;;   ("C-<right>"        . copilot-next-completion)
-;;   ("C-<left>"        . copilot-previous-completion)
-;;   ("C-M-<return>"    . copilot-accept-completion-by-word)
-;;  )
-;; )
-;;   :config
-;;   ;; Prefer Copilot on TAB *only when* a Copilot suggestion is visible.
-;;   (defun +my/copilot-or-indent-or-complete ()
-;;     "Accept Copilot if visible, else indent/complete as usual."
-;;     (interactive)
-;;     (cond
-;;      ;; Copilot suggestion showing? take it.
-;;      ((and (bound-and-true-p copilot-mode)
-;;            (fboundp 'copilot--overlay-visible)
-;;            (copilot--overlay-visible))
-;;       (copilot-accept-completion))
-;;      ;; Otherwise, do the normal TAB thing (indent or complete via corfu)
-;;      (t (indent-for-tab-command))))
-
-;;   ;; Make sure TAB does the smart thing everywhere you edit code
-;;   (define-key prog-mode-map (kbd "TAB") #'+my/copilot-or-indent-or-complete)
-;;   (define-key prog-mode-map (kbd "<tab>") #'+my/copilot-or-indent-or-complete)
-
-;;   ;; When Corfu’s popup is up, keep the same TAB behavior.
-;;   (with-eval-after-load 'corfu
-;;     (define-key corfu-map (kbd "TAB") #'+my/copilot-or-indent-or-complete)
-;;     (define-key corfu-map (kbd "<tab>") #'+my/copilot-or-indent-or-complete)))
-
-;; ;; (use-package! copilot
-;; ;;   :hook (prog-mode . copilot-mode)
-;; ;;   :bind (:map copilot-completion-map
-;; ;;               ("<tab>" . 'copilot-accept-completion)
-;; ;;               ("TAB" . 'copilot-accept-completion)
-;; ;;               ("C-TAB" . 'copilot-accept-completion-by-word)
-;; ;;               ("C-<tab>" . 'copilot-accept-completion-by-word)))
-#+end_src
-
-*** Issues
-Problem is that with this setup yasnippet stops working at times
-#+begin_src emacs-lisp
-;; ;; Function to suppress completion when the prefix is "<"
-;; (defun +my/corfu-block-< (fun &rest args)
-;;   "Prevent corfu completion if the current prefix is just `<`."
-;;   (let ((prefix (buffer-substring (line-beginning-position) (point))))
-;;     (if (string-suffix-p "<" prefix)
-;;         nil
-;;       (apply fun args))))
-
-;; ;; Advice corfu to respect that rule
-;; (with-eval-after-load 'corfu
-;;   (advice-add 'corfu--capf-wrapper :around #'+my/corfu-block-<))
-
-;; (with-eval-after-load 'copilot
-;;   (add-to-list 'copilot-disable-predicates
-;;                (lambda ()
-;;                  (and (> (point) (point-min))
-;;                       (eq (char-before) ?<)))))
-#+end_src
-
-
-#+begin_src emacs-lisp
-;; Corfu assumed enabled elsewhere
-
-;; (use-package! cape
-;;   :after (corfu eglot yasnippet)
-;;   :config
-;;   ;; Only offer yasnippet when just typed "<"
-;;   (defun +my/yas-after-< () (and (bound-and-true-p yas-minor-mode)
-;;                                  (> (point) (point-min))
-;;                                  (eq (char-before) ?<)))
-
-;;   (defun +my/eglot-capf ()
-;;     (setq-local completion-at-point-functions
-;;                 (list
-;;                  (cape-super-capf
-;;                   #'eglot-completion-at-point
-;;                   (cape-capf-predicate #'cape-yasnippet #'+my/yas-after-<)))))
-
-;;   (add-hook 'eglot-managed-mode-hook #'+my/eglot-capf))
-
-;; ;; Corfu: suppress CAPF after "<"
-;; (with-eval-after-load 'corfu
-;;   (advice-add 'corfu--capf-wrapper :around
-;;               (defun +my/corfu-block-< (fun &rest args)
-;;                 (if (eq (char-before) ?<) nil (apply fun args)))))
-
-;; ;; Copilot: disable when last char is "<"
-;; (with-eval-after-load 'copilot
-;;   (add-to-list 'copilot-disable-predicates
-;;                (lambda () (eq (char-before) ?<))))
-#+end_src
-
-#+begin_src emacs-lisp
-;; to enable yasnippet-capf everywhere (optional)
-;; (add-to-list 'completion-at-point-functions #'yasnippet-capf)
-
-;; ;; to integrate yasnippet-capf with eglot completion
-;; ;; https://github.com/minad/corfu/wiki#making-a-cape-super-capf-for-eglot
-;; (defun mi/eglot-capf-with-yasnippet ()
-;;   (setq-local completion-at-point-functions
-;;               (list
-;; 	       (cape-capf-super
-;; 		#'eglot-completion-at-point
-;; 		#'yasnippet-capf))))
 ;; (with-eval-after-load 'eglot
-;;   (add-hook 'eglot-managed-mode-hook #'mi/eglot-capf-with-yasnippet))
+;;   (add-to-list 'eglot-server-programs
+;;                '(python-base-mode . ("rass" "python") ))
+;;   )
+
+
+(add-hook 'python-base-mode-hook
+          (lambda ()
+            (eglot-ensure)
+            (add-hook 'after-save-hook 'eglot-format nil t)))
+
+; Inlay hints are annoying
+(add-hook 'eglot-managed-mode-hook (lambda () (eglot-inlay-hints-mode -1)))
+
 #+end_src
 
+Trying to make eglot [[https://github.com/jdtsmith/eglot-booster][less sluggish]]
+
+#+begin_src emacs-lisp
+;; (use-package eglot-booster
+;; 	:after eglot
+;; 	:config	(eglot-booster-mode))
+#+end_src
+**** NOTES
+For ty to work we need to install it for each active environment. It will detect the environment used through the ~conda~ package (~+conda~ in the python lang entry of init).
 
 ** DAP MODE (Debugging)
 #+begin_src emacs-lisp
