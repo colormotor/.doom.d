@@ -307,6 +307,9 @@ From [[https://github.com/robbert-vdh/dotfiles/blob/282b5393f54ecea91c8ad004cdf4
 (after! vertico
   (setq vertico-count 10))
 
+;; DISABLED 2026-12-01: corfu child frames stall the Tahoe keyboard event
+;; pipeline (random system-wide keystroke dropouts). Switched to company.
+;; Re-enable only after corfu/Tahoe fix is confirmed upstream.
 ;; (use-package! corfu
 ;;   ;:config
 ;;   ;(global-corfu-mode)
@@ -317,18 +320,27 @@ From [[https://github.com/robbert-vdh/dotfiles/blob/282b5393f54ecea91c8ad004cdf4
 ;; )
 ;(after! corfu
 ;  (global-corfu-mode))
-(after! corfu
-  ;; Preselect first candidate so TAB immediately has something to insert
-  (setq corfu-preselect 'first
-        corfu-auto-delay 0.2)  ; popup is up before you reach for TAB
-  ;; setup tab completion 
-  ;; need to map to specify insert mode or it gets overidden
-  (map! :map corfu-map
-        :i "TAB"     #'corfu-insert   ; char 9 slot
-        :i [tab]     #'corfu-insert   ; <tab> function-key slot (GUI)
-        :i "<up>"    #'corfu-previous
-        :i "<down>"  #'corfu-next)
-)
+;; (after! corfu
+;;   ;; Preselect first candidate so TAB immediately has something to insert
+;;   (setq corfu-preselect 'first
+;;         corfu-auto-delay 0.2)  ; popup is up before you reach for TAB
+;;   ;; setup tab completion
+;;   ;; need to map to specify insert mode or it gets overidden
+;;   (map! :map corfu-map
+;;         :i "TAB"     #'corfu-insert   ; char 9 slot
+;;         :i [tab]     #'corfu-insert   ; <tab> function-key slot (GUI)
+;;         :i "<up>"    #'corfu-previous
+;;         :i "<down>"  #'corfu-next)
+;; )
+#+end_src
+
+
+**** Company (replaces Corfu — Tahoe child-frame workaround, 2026-12-01)
+#+begin_src emacs-lisp
+(after! company
+  (setq company-idle-delay 0.2            ; was corfu-auto-delay 0.2
+        company-minimum-prefix-length 2
+        company-require-match nil))       ; keep typing freely
 #+end_src
 
 
@@ -3177,5 +3189,48 @@ Some good hints and code below: https://emacs-lsp.github.io/dap-mode/page/how-to
 #+end_src
 
 - Other recent hints: https://www.reddit.com/r/emacs/comments/mxiqt6/how_to_setup_and_use_dapmode_for_c/
+
+** TEMPORARY focus diagnostics (remove once the macOS input-dropout issue is solved)
+#+begin_src emacs-lisp
+(defun my/log-focus (&rest _)
+  (message "FOCUS-EVENT %s | selected=%s | frame-focus=%s"
+           (format-time-string "%H:%M:%S") (selected-frame)
+           (frame-focus-state (selected-frame))))
+(add-hook 'focus-in-hook #'my/log-focus)
+(add-hook 'focus-out-hook #'my/log-focus)
+
+;; EXPERIMENT: Corfu's child frame ("EmacsCorfuGUI") appears in the logs right
+;; before every input-dropout episode — on Tahoe, hiding the child frame can
+;; leave the main frame without key-window status (keystrokes silently dropped
+;; until a click). After every popup hide, force the parent frame to regain
+;; key status. Completion stays fully automatic. Remove when solved.
+(defvar my/corfu-parent-frame nil)
+(defun my/corfu-refocus-parent ()
+  "Refocus the frame that hosted the last Corfu popup."
+  (when (frame-live-p my/corfu-parent-frame)
+    (select-frame-set-input-focus my/corfu-parent-frame))
+  (setq my/corfu-parent-frame nil))
+(when (fboundp 'corfu--popup-hide)
+  (advice-add 'corfu--popup-hide :before
+              (lambda (&rest _)
+                (setq my/corfu-parent-frame
+                      (or (and (boundp 'corfu--frame)
+                               (frame-live-p corfu--frame)
+                               (frame-parameter corfu--frame 'parent-frame))
+                          (selected-frame)))))
+  (advice-add 'corfu--popup-hide :after
+              (lambda (&rest _)
+                (run-at-time 0.1 nil #'my/corfu-refocus-parent))))
+
+;; MITIGATION: auto-popups spawn the child frame that stalls the Tahoe
+;; keyboard event pipeline (keydowns=0 system-wide during episodes).
+;; Disable while investigated — manual completion still works via
+;; M-x completion-at-point. Remove when solved.
+(after! corfu
+  (setq corfu-auto nil)
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (remove-hook 'post-command-hook 'corfu-auto--post-command 'local))))
+#+end_src
 
 
