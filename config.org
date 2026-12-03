@@ -3192,45 +3192,45 @@ Some good hints and code below: https://emacs-lsp.github.io/dap-mode/page/how-to
 
 ** TEMPORARY focus diagnostics (remove once the macOS input-dropout issue is solved)
 #+begin_src emacs-lisp
-(defun my/log-focus (&rest _)
-  (message "FOCUS-EVENT %s | selected=%s | frame-focus=%s"
-           (format-time-string "%H:%M:%S") (selected-frame)
-           (frame-focus-state (selected-frame))))
-(add-hook 'focus-in-hook #'my/log-focus)
-(add-hook 'focus-out-hook #'my/log-focus)
+;; (defun my/log-focus (&rest _)
+;;   (message "FOCUS-EVENT %s | selected=%s | frame-focus=%s"
+;;            (format-time-string "%H:%M:%S") (selected-frame)
+;;            (frame-focus-state (selected-frame))))
+;; (add-hook 'focus-in-hook #'my/log-focus)
+;; (add-hook 'focus-out-hook #'my/log-focus)
 
-;; EXPERIMENT: Corfu's child frame ("EmacsCorfuGUI") appears in the logs right
-;; before every input-dropout episode — on Tahoe, hiding the child frame can
-;; leave the main frame without key-window status (keystrokes silently dropped
-;; until a click). After every popup hide, force the parent frame to regain
-;; key status. Completion stays fully automatic. Remove when solved.
-(defvar my/corfu-parent-frame nil)
-(defun my/corfu-refocus-parent ()
-  "Refocus the frame that hosted the last Corfu popup."
-  (when (frame-live-p my/corfu-parent-frame)
-    (select-frame-set-input-focus my/corfu-parent-frame))
-  (setq my/corfu-parent-frame nil))
-(when (fboundp 'corfu--popup-hide)
-  (advice-add 'corfu--popup-hide :before
-              (lambda (&rest _)
-                (setq my/corfu-parent-frame
-                      (or (and (boundp 'corfu--frame)
-                               (frame-live-p corfu--frame)
-                               (frame-parameter corfu--frame 'parent-frame))
-                          (selected-frame)))))
-  (advice-add 'corfu--popup-hide :after
-              (lambda (&rest _)
-                (run-at-time 0.1 nil #'my/corfu-refocus-parent))))
+;; ;; EXPERIMENT: Corfu's child frame ("EmacsCorfuGUI") appears in the logs right
+;; ;; before every input-dropout episode — on Tahoe, hiding the child frame can
+;; ;; leave the main frame without key-window status (keystrokes silently dropped
+;; ;; until a click). After every popup hide, force the parent frame to regain
+;; ;; key status. Completion stays fully automatic. Remove when solved.
+;; (defvar my/corfu-parent-frame nil)
+;; (defun my/corfu-refocus-parent ()
+;;   "Refocus the frame that hosted the last Corfu popup."
+;;   (when (frame-live-p my/corfu-parent-frame)
+;;     (select-frame-set-input-focus my/corfu-parent-frame))
+;;   (setq my/corfu-parent-frame nil))
+;; (when (fboundp 'corfu--popup-hide)
+;;   (advice-add 'corfu--popup-hide :before
+;;               (lambda (&rest _)
+;;                 (setq my/corfu-parent-frame
+;;                       (or (and (boundp 'corfu--frame)
+;;                                (frame-live-p corfu--frame)
+;;                                (frame-parameter corfu--frame 'parent-frame))
+;;                           (selected-frame)))))
+;;   (advice-add 'corfu--popup-hide :after
+;;               (lambda (&rest _)
+;;                 (run-at-time 0.1 nil #'my/corfu-refocus-parent))))
 
-;; MITIGATION: auto-popups spawn the child frame that stalls the Tahoe
-;; keyboard event pipeline (keydowns=0 system-wide during episodes).
-;; Disable while investigated — manual completion still works via
-;; M-x completion-at-point. Remove when solved.
-(after! corfu
-  (setq corfu-auto nil)
-  (dolist (buf (buffer-list))
-    (with-current-buffer buf
-      (remove-hook 'post-command-hook 'corfu-auto--post-command 'local))))
+;; ;; MITIGATION: auto-popups spawn the child frame that stalls the Tahoe
+;; ;; keyboard event pipeline (keydowns=0 system-wide during episodes).
+;; ;; Disable while investigated — manual completion still works via
+;; ;; M-x completion-at-point. Remove when solved.
+;; (after! corfu
+;;   (setq corfu-auto nil)
+;;   (dolist (buf (buffer-list))
+;;     (with-current-buffer buf
+;;       (remove-hook 'post-command-hook 'corfu-auto--post-command 'local))))
 #+end_src
 
 
