@@ -21,14 +21,14 @@
        ;;layout            ; auie,ctsrnm is the superior home row
 
        :completion
-       ;(company +childframe)          ; the ultimate code completion backend
+       (company)                       ; the ultimate code completion backend
+       ;;(company +childframe)         ; NOTE: child frames stall Tahoe keyboard — do not enable
+       ;;corfu                         ; switched to company 2026-12-01 (corfu child frames
+       ;;                              ;  stall the macOS keyboard pipeline on Tahoe 26.x)
        ;;helm              ; the *other* search engine for love and life
        ;;ido               ; the other *other* search engine...
        ;;ivy               ; a search engine for love and life
        vertico           ; the search engine of the future
-       (corfu
-        +icons
-        +orderless)
 
        :ui
        ;;deft              ; notational velocity for Emacs

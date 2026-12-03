@@ -64,6 +64,7 @@
 (package! gptel
 :recipe (:host github :repo "karthink/gptel"))
 
+(package! indent-bars)
 ;; Too buggy to be useful
 (unpin! ob-gptel)
 (package! ob-gptel
@@ -71,6 +72,16 @@
 
 (package! eglot-booster
 :recipe (:host github :repo "jdtsmith/eglot-booster"))
+
+;; Agent shell install
+(package! shell-maker)
+(package! acp)
+(package! agent-shell)
+
+; Lean
+(package! nael)                   
+(package! ob-lean4 :recipe (:host github :repo "0xAX/ob-lean"))
+
 
 ;; (use-package jupyter
 ;;   :demand t
