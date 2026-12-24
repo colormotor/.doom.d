@@ -2970,6 +2970,7 @@ Key bindings, see [[https://github.com/lummm/config/blob/909da5468267902277b5389
 #+end_src
 
 ** Ox-ipynb
+
 Allows to export notebooks from Org: [[https://github.com/jkitchin/ox-ipynb]].
 #+begin_src emacs-lisp
 (use-package! ox-ipynb)

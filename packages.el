@@ -86,12 +86,9 @@
 ;; (use-package jupyter
 ;;   :demand t
 ;;   :after (:all org python))
-;; (unpin! jupyter)
-;; (package! jupyter
-;;    :recipe (:host github :repo "nnicandro/emacs-jupyter")) ; :branch "next"))
-;; (unpin! jupyter)
-;; (package! jupyter
-;;     :recipe (:host github :repo "tmurph/jupyter" :branch "devel")) ; :branch "next"))
+(unpin! jupyter)
+(package! jupyter
+   :recipe (:host github :repo "nnicandro/emacs-jupyter")) ; :branch "next"))
 
 (package! chatgpt-shell)
 (package! minuet)
