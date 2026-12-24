@@ -109,18 +109,51 @@ are the three important ones:
 #+end_src
 
 They all accept either a font-spec, font string ("Input Mono-12"), or xlfd
-font string. You generally only need these two:
+font string. Here we install also math fonts for pretty outputs from Python blocks.
+Install on mac with
+#+begin_example
+brew install --cask font-noto-sans-mono font-noto-sans font-noto-sans-math
+#+end_example
+or (TESTME)
+#+begin_example
+sudo apt install fonts-noto-core fonts-noto-mono
+#+end_example
 
 #+begin_src emacs-lisp
 ;(setq doom-font (font-spec :family "monospace" :size 14))
-;
-(setq doom-font (font-spec :family "Fira Code" :size 13))
+(setq doom-font (font-spec :family "Noto Sans Mono" :size 15)
+      doom-variable-pitch-font (font-spec :family "Noto Sans" :size 16))
+
+
+;; (setq doom-font (font-spec :family "Fira Code" :size 13))
 ;; (setq doom-font (font-spec :family "Fira Code" :size 16)) ; <- for presentations
 
 ;(setq doom-font (font-spec :family "Hack Nerd Font" :size 13))
 ;(setq doom-font (font-spec :family "Source Code Pro" :size 13))
 ;(setq doom-font (font-spec :family "Fira Code" :size 14))
 ;(setq doom-font (font-spec :family "Monaco" :size 12))
+
+
+(defun my/setup-noto-math-fonts (&optional frame)
+  (let ((ranges '((#x2070 . #x209F)     ; Superscripts and Subscripts (kingdon's ₁₂)
+                  (#x2190 . #x21FF)     ; Arrows
+                  (#x2200 . #x22FF)     ; Mathematical Operators
+                  (#x27C0 . #x27EF)     ; Misc Mathematical Symbols-A
+                  (#x2980 . #x29FF)     ; Misc Mathematical Symbols-B
+                  (#x2A00 . #x2AFF)     ; Supplemental Math Operators
+                  (#x1D400 . #x1D7FF)   ; Mathematical Alphanumeric Symbols (𝐞)
+                  (#x1D00 . #x1D7F))))  ; Phonetic Extensions (kingdon >10D)
+    (dolist (range ranges)
+      (set-fontset-font t range "Noto Sans Math" nil 'prepend))       ; frames created later
+    (when frame
+      (dolist (range ranges)
+        (set-fontset-font (frame-parameter frame 'fontset)
+                          range "Noto Sans Math" nil 'prepend)))))    ; the live frame
+
+(add-hook 'after-setting-font-hook #'my/setup-noto-math-fonts)
+(add-hook 'after-make-frame-functions #'my/setup-noto-math-fonts)
+(my/setup-noto-math-fonts (selected-frame))
+
 
 #+end_src
 
@@ -882,55 +915,48 @@ Solution by [[http://kitchingroup.cheme.cmu.edu/blog/2016/02/26/Adding-captions-
 #+END_SRC
 
 *** HTML Export
-Embed CSS by default. It would be nice to set a specific doom theme here, maybe the feature will come in doom.
-For now the default css assumes a dark theme.
+Embed CSS by default. The injected stylesheet is light themed, and code blocks
+are exported with plain CSS classes instead of the colors of the active editor
+theme, so exported pages always get light code blocks even when a dark doom
+theme is active.
 
 #+begin_src emacs-lisp
-(defun my-org-inline-css-hook (exporter)
-  "Insert custom inline css"
-  (when (eq exporter 'html)
-    ;; (let* ((dir (ignore-errors (file-name-directory (buffer-file-name))))
-    ;;        (path (concat dir "style.css"))
-    ;;        (homestyle (or (null dir) (null (file-exists-p path))))
-    ;;        (final (if homestyle "~/.config/doom/latex.css" path))) ;; <- set your own style file path
-      (let* ((dir (ignore-errors (file-name-directory (buffer-file-name))))
-           (path (when dir (concat dir "style.css")))
-           (final (if (and path (file-exists-p path))
-                      path
-                    "~/.config/doom/latex.css"))) ;; Default to the home CSS
-      (message "Inserting CSS from %s" final)
-      (setq org-html-head-include-default-style nil)
-      (setq org-html-head-extra (concat
-                           "<style type=\"text/css\">\n"
-                           "<!--/*--><![CDATA[/*><!--*/\n"
-                           (with-temp-buffer
-                             (condition-case nil
-                                 (insert-file-contents final)
-                               (error (message "Failed to read CSS file at %s" final)))
-                             (buffer-string))
-                           "/*]]>*/-->\n"
-                           "</style>\n"))
-      )
-    )
-  )
+(defun my/org-style-block (file)
+  "Return a <style> block embedding the contents of FILE, or \"\" if missing."
+  (let ((expanded (expand-file-name file)))
+    (if (and expanded (file-exists-p expanded))
+        (concat "<style type=\"text/css\">\n"
+                "<!--/*--><![CDATA[/*><!--*/\n"
+                (with-temp-buffer
+                  (insert-file-contents expanded)
+                  (buffer-string))
+                "/*]]>*/-->\n"
+                "</style>\n")
+      "")))
 
-(add-hook 'org-export-before-parsing-hook 'my-org-inline-css-hook)
+(defun my/org-inject-css-filter (output backend info)
+  "Inject light-theme CSS directly into the exported HTML <head>."
+  (if (org-export-derived-backend-p backend 'html)
+      (let* ((input-file (plist-get info :input-file))
+             (dir (when input-file (file-name-directory input-file)))
+             (local-css (when dir (expand-file-name "style.css" dir)))
+             (page-css (if (and local-css (file-exists-p local-css))
+                           local-css
+                         "~/.config/doom/latex.css"))
+             (syntax-css "~/.config/doom/org-syntax.css")
+             (styles (concat (my/org-style-block page-css)
+                             (my/org-style-block syntax-css))))
+        ;; Insert the <style> blocks right before the closing </head> tag
+        (replace-regexp-in-string "</head>" (concat styles "</head>") output t t))
+    output))
 
-(defun my-org-export-with-theme (orig-fun &rest args)
-  "Advice function to apply a theme during org export and revert after."
-  (let* ((export-theme 'leuven) ;; Replace with your desired theme
-         (original-themes (mapcar #'symbol-name custom-enabled-themes))) ;; Store the current themes
-    ;; Load the desired theme for export
-    (load-theme export-theme t)
-    ;; Perform the export
-    (unwind-protect
-        (apply orig-fun args)
-      ;; Revert to the original themes
-      (disable-theme export-theme)
-      (mapc (lambda (theme) (load-theme (intern theme) t)) original-themes))))
+(after! ox-html
+  ;; Ensure Doom doesn't overwrite these when ox-html lazy-loads
+  (setq org-html-htmlize-output-type 'css
+        org-html-head-include-default-style nil)
 
-(advice-add 'org-html-export-to-html :around #'my-org-export-with-theme)
-
+  ;; Inject styles directly into the final HTML output
+  (add-to-list 'org-export-filter-final-output-functions #'my/org-inject-css-filter))
 
 #+end_src
 
@@ -1077,16 +1103,27 @@ Setup formatting
 #+end_src
 
 Customize preview:
+
+- :foreground ='default' resolves to the =default= face foreground when the
+  fragment is rendered, so it follows the current theme. The resolved color
+  is part of the preview cache hash, so a theme switch re-renders (on next
+  cursor entry/exit via fragtog) instead of reusing stale images.
+  Do *not* use nil here: =org-create-formula-image= falls back to "Black"
+  for a nil :foreground, i.e. black-on-dark on dark themes.
+- :background ="Transparent" gives transparent SVGs (no opaque box mismatching
+  the theme). Likewise avoid nil/'default here if you want transparency.
+- :scale 1.0 is Org's default. The dvisvgm process already applies an
+  :image-size-adjust of (1.7 . 1.5), so the old 1.9 meant ~3.2x overall.
+
 #+begin_src emacs-lisp
 (add-hook 'org-mode-hook 'org-fragtog-mode)
 
 (setq org-highlight-latex-and-related '(native script entities))
 
 (after! org
-  (plist-put org-format-latex-options :foreground nil)
-  (plist-put org-format-latex-options :background nil)
-  (plist-put org-format-latex-options :scale 1.9)
-)
+  (plist-put org-format-latex-options :foreground 'default)
+  (plist-put org-format-latex-options :background "Transparent")
+  (plist-put org-format-latex-options :scale 1.0))
 
 (require 'org-src)
 (add-to-list 'org-src-block-faces '("latex" (:inherit default :extend t)))
@@ -1745,8 +1782,12 @@ From: https://github.com/doomemacs/core/issues/7733
 #+end_src
 
 **** Avoid warnings in org mode source blocks
+NOTE: entries in `warning-suppress-types' must be *lists* (e.g. '(org-element)),
+never bare symbols. A bare symbol here makes `display-warning' itself fail with
+"Wrong type argument: listp, org-element-parser", which for example breaks
+org-babel-tangle.
 #+begin_src emacs-lisp
-(add-to-list 'warning-suppress-types 'org-element-parser)
+(add-to-list 'warning-suppress-types '(org-element org-element-parser))
 #+end_src
 
 * Magit (git)
@@ -2627,6 +2668,7 @@ Some links in regard:
         (octave . t)
         (jupyter . t)))
         (setq org-babel-default-header-args:jupyter-python '((:async . "no")
+                                                             (:exports . "both")
                                                              (:kernel . "calligraph")
                                                              (:var . "orgdir=(file-name-directory (buffer-file-name))")
                                                              ))
@@ -2659,6 +2701,73 @@ This prevents 'wrong-type-argument wholenump nil' errors in newer Org versions."
 ;(org-element-put-property element :post-blank 1)
 #+end_src
 
+*** Support interactive plots in org using a different backend and header arg
+Org does not support interactivity as common Jupyter notebooks and emacs-jupyter does not flag whether we are running in org or a notebook. Setting an env var allows to check what is the case for fallbacks. To make things easier got an LLM (GLM 5.3 flash) to write code that supports an ~interactive: yes~ header arg that switches backends automatically
+#+begin_src emacs-lisp
+;; --- Live matplotlib windows for jupyter blocks: :interactive yes ---
+;; Kernels launched by emacs-jupyter inherit Emacs's environment, so this
+;; is how they know they run under Emacs (INSIDE_EMACS does NOT work for
+;; these — it is only set for comint/term processes).
+(setenv "EMACS_JUPYTER" "1")
+
+(defconst my/jupyter-mpl-prologue
+  "def mpl_gui(backend=None):
+    \"\"\"Switch to a live GUI backend (window updates in real time).\"\"\"
+    import os, sys
+    if not (os.environ.get(\"EMACS_JUPYTER\") or os.environ.get(\"INSIDE_EMACS\")):
+        return  # not under Emacs: stay inline (exported notebooks)
+    try:
+        import matplotlib.pyplot as plt
+        plt.close(\"all\")
+        plt.switch_backend(backend or os.environ.get(\"EMACS_MPL_BACKEND\")
+                           or (\"MacOSX\" if sys.platform == \"darwin\" else \"TkAgg\"))
+        plt.ion()
+    except Exception as _e:
+        print(\"mpl_gui: no GUI backend (%s), staying inline\" % _e)
+
+def mpl_inline():
+    \"\"\"Restore inline rendering; embed open figures (final frame) as PNG.\"\"\"
+    try:
+        import matplotlib.pyplot as plt
+        plt.switch_backend(\"module://matplotlib_inline.backend_inline\")
+        ip = get_ipython()
+        if ip is not None:
+            ip.run_line_magic(\"matplotlib\", \"inline\")  # re-register PNG formatter + flush
+        plt.show()
+    except Exception:
+        pass
+mpl_gui()")
+
+(defconst my/jupyter-mpl-epilogue "mpl_inline()")
+
+(defun my/jupyter-interactive-exec-a (fn body params)
+  "Translate :interactive yes on jupyter-PYTHON blocks into a
+prologue/epilogue that switch matplotlib to a live GUI backend and
+back. Injection happens at execution time only: tangling and
+ox-ipynb export are unaffected."
+  (let* ((block-lang
+          (when (and (boundp 'org-babel-current-src-block-location)
+                     org-babel-current-src-block-location)
+            (save-excursion
+              (goto-char org-babel-current-src-block-location)
+              (nth 0 (org-babel-get-src-block-info)))))
+         (val (cdr (assq :interactive params)))
+         (python-p (member block-lang '("jupyter-python" "jupyter-python3"
+                                        "python" "python3"))))
+    (if (and python-p val (not (member val '("no" "nil"))))
+        (let* ((pro (cdr (assq :prologue params)))
+               (epi (cdr (assq :epilogue params)))
+               (params (assq-delete-all :interactive
+                          (assq-delete-all :prologue
+                            (assq-delete-all :epilogue params)))))
+          (funcall fn body
+                   (cons (cons :prologue (concat (when pro (concat pro "\n"))
+                                                 my/jupyter-mpl-prologue))
+                         (cons (cons :epilogue (concat my/jupyter-mpl-epilogue
+                                                       (when epi (concat "\n" epi))))
+                               params))))
+      (funcall fn body params))))
+#+end_src
 
 *** Setup popup position
 #+begin_src emacs-lisp
