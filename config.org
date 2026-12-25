@@ -1745,6 +1745,7 @@ If section-name is not provided, it defaults to 'References'."
 
 (with-eval-after-load 'ox-ipynb
   (setq ox-ipynb-preprocess-hook  '((lambda ()
+                                     (my/ox-ipynb-live-plot-setup-cell)
 				     (print-inline-bibliography))))
 
 )
@@ -1761,6 +1762,7 @@ I typically want to open the notebook to test it, but the ~my-ipynb-export-to-ip
 
 (defun my-ipynb-export-to-ipynb-no-results-file-and-open (&optional async subtreep visible-only body-only info)
   (let ((ox-ipynb-preprocess-hook '((lambda ()
+                                      (my/ox-ipynb-live-plot-setup-cell)
 				      (org-babel-map-src-blocks nil
 					(org-babel-remove-result))
                                       (print-inline-bibliography)))))
@@ -2703,6 +2705,14 @@ This prevents 'wrong-type-argument wholenump nil' errors in newer Org versions."
 
 *** Support interactive plots in org using a different backend and header arg
 Org does not support interactivity as common Jupyter notebooks and emacs-jupyter does not flag whether we are running in org or a notebook. Setting an env var allows to check what is the case for fallbacks. To make things easier got an LLM (GLM 5.3 flash) to write code that supports an ~interactive: yes~ header arg that switches backends automatically
+
+Blocks with ~:interactive yes~ are *not* executed when exporting (html etc.): the code cell and the last stored results are exported instead (ox-ipynb never executes blocks anyway). The block code is unchanged in exports and runs inline as usual in a browser notebook.
+
+When exporting to ipynb, a small setup cell is prepended (only if the file has ~:interactive~ blocks) that makes ~draw_idle~/~flush_events~ loops update the figure live in the notebook too (~clear_output~ + ~display~), so the same code is live-updating both in org (GUI window) and in browser notebooks. Note that in the notebook the intermediate ~print~ output of the cell is cleared by each figure update (that is how the ~clear_output~ mechanism works).
+
+The injected prologue also integrates the GUI event loop with the kernel (as ~%gui osx~ / ~%gui tk~ do in a notebook), so plot windows stay responsive and closable also after the block has finished (without this the window freezes/beachballs at the end of the iteration), and closing a window interrupts the running block. This is platform aware: ~MacOSX~ backend + cocoa (~osx~) integration on macOS, ~TkAgg~ + ~tk~ on Linux. Set the ~EMACS_MPL_BACKEND~ env var to override (e.g. ~TkAgg~, ~qtagg~).
+
+At the end of the block the plot windows are closed automatically and the last frame is embedded as a PNG in the results, so no ~plt.close~ is needed in the block code (closing a window from code mid-loop counts as an interrupt instead). Notebook-style live-output code (~clear_output(wait=True)~ + ~display(fig)~ in the loop) also works under org: while the GUI backend is active, ~display(fig)~ refreshes the live window and ~clear_output~ is a no-op, so the exact same code live-updates in a browser notebook (native behavior) and in org. NOTE: changes to this section need the elisp to be reloaded (~doom/reload~ or restart Emacs) — re-running a jupyter block is NOT enough, the prologue is injected from the in-memory constant. To check which version is active, run ~print(_MPL['v'])~ in a block right after an ~:interactive~ block (a ~NameError~ or missing ~v~ key means the old prologue is still loaded; current version is 3).
 #+begin_src emacs-lisp
 ;; --- Live matplotlib windows for jupyter blocks: :interactive yes ---
 ;; Kernels launched by emacs-jupyter inherit Emacs's environment, so this
@@ -2711,31 +2721,183 @@ Org does not support interactivity as common Jupyter notebooks and emacs-jupyter
 (setenv "EMACS_JUPYTER" "1")
 
 (defconst my/jupyter-mpl-prologue
-  "def mpl_gui(backend=None):
-    \"\"\"Switch to a live GUI backend (window updates in real time).\"\"\"
-    import os, sys
-    if not (os.environ.get(\"EMACS_JUPYTER\") or os.environ.get(\"INSIDE_EMACS\")):
-        return  # not under Emacs: stay inline (exported notebooks)
-    try:
-        import matplotlib.pyplot as plt
-        plt.close(\"all\")
-        plt.switch_backend(backend or os.environ.get(\"EMACS_MPL_BACKEND\")
-                           or (\"MacOSX\" if sys.platform == \"darwin\" else \"TkAgg\"))
-        plt.ion()
-    except Exception as _e:
-        print(\"mpl_gui: no GUI backend (%s), staying inline\" % _e)
+  "_MPL = {'v': 3, 'closed': [], 'gui': False, 'hooks': False, 'flushes': 0}
 
-def mpl_inline():
-    \"\"\"Restore inline rendering; embed open figures (final frame) as PNG.\"\"\"
+def mpl_gui(backend=None):
+    'Switch to a live GUI backend (plot windows update in real time).'
+    import os, sys
+    if not (os.environ.get('EMACS_JUPYTER') or os.environ.get('INSIDE_EMACS')):
+        return  # not under Emacs (exported notebook in browser Jupyter)
+    if backend is None:
+        backend = os.environ.get('EMACS_MPL_BACKEND')
+    if backend is None:
+        # MacOSX on macOS, TkAgg on linux (override: EMACS_MPL_BACKEND)
+        backend = 'MacOSX' if sys.platform == 'darwin' else 'TkAgg'
+    import matplotlib.pyplot as plt
     try:
-        import matplotlib.pyplot as plt
-        plt.switch_backend(\"module://matplotlib_inline.backend_inline\")
+        plt.close('all')
+        plt.switch_backend(backend)
+        plt.ion()
+    except Exception as e:
+        print('mpl_gui: GUI backend %s unavailable (%s), staying inline' % (backend, e))
+        return
+    _MPL['gui'] = True
+    # Integrate the GUI event loop with the kernel (as %gui osx / %gui tk
+    # do in a notebook): plot windows keep processing events and stay
+    # responsive and closable also while the kernel is idle, i.e. after
+    # the cell has finished. Without this the window freezes at the end
+    # of the block. The integration matches the backend: MacOSX -> osx
+    # (cocoa, macOS only), TkAgg -> tk (linux default), qtagg -> qt, ...
+    try:
         ip = get_ipython()
         if ip is not None:
-            ip.run_line_magic(\"matplotlib\", \"inline\")  # re-register PNG formatter + flush
+            gui = {'macosx': 'osx', 'tkagg': 'tk', 'qtagg': 'qt',
+                   'gtk3agg': 'gtk3', 'gtk4agg': 'gtk', 'wxagg': 'wx'}.get(backend.lower())
+            if gui:
+                ip.run_line_magic('gui', gui)
+    except Exception as e:
+        print('mpl_gui: eventloop integration failed (%s)' % e)
+    _mpl_watch()
+    _mpl_patch_display()
+
+def mpl_inline():
+    'Restore inline rendering; embed open figures (final frame) as PNG.'
+    import matplotlib.pyplot as plt
+    _MPL['gui'] = False
+    try:
+        plt.switch_backend('module://matplotlib_inline.backend_inline')
+        ip = get_ipython()
+        if ip is not None:
+            # re-registers the PNG formatter and the cell-end flush
+            ip.run_line_magic('matplotlib', 'inline')
         plt.show()
+    except Exception as e:
+        print('mpl_inline: %s' % e)
+    finally:
+        plt.close('all')  # make sure no GUI windows survive the block
+        _MPL['closed'].clear()
+
+def _mpl_watch():
+    'Closing a plot window interrupts the running cell.'
+    import matplotlib._pylab_helpers as _plh
+    import matplotlib.backend_bases as _bb
+    if not _MPL['hooks']:
+        _MPL['hooks'] = True
+        # Gcf.destroy is what the window close button calls (macOS and Tk
+        # backends), and also what plt.close(fig) calls.
+        _orig_destroy = _plh.Gcf.__dict__['destroy']
+        @classmethod
+        def _destroy(cls, num):
+            _MPL['closed'].append(True)
+            return _orig_destroy.__func__(cls, num)
+        _plh.Gcf.destroy = _destroy
+        ip = get_ipython()
+        if ip is not None:
+            # windows closed while no cell is running must not kill the
+            # next cell
+            ip.events.register('pre_run_cell', lambda _info: _MPL['closed'].clear())
+            # if a cell is aborted (interrupt or error) the epilogue never
+            # runs: still close the windows and restore inline rendering
+            def _auto_restore(_result):
+                if _MPL['gui']:
+                    try:
+                        mpl_inline()
+                    except Exception:
+                        pass
+            ip.events.register('post_run_cell', _auto_restore)
+    # wrap flush_events of the active backend: after pumping GUI events,
+    # raise KeyboardInterrupt if a window was closed in the meantime
+    try:
+        import matplotlib.pyplot as _plt
+        canvas_cls = _plt._get_backend_mod().FigureCanvas
+    except Exception:
+        canvas_cls = _bb.FigureCanvasBase
+    _mpl_wrap_flush(canvas_cls)
+    _mpl_wrap_flush(_bb.FigureCanvasBase)
+
+def _mpl_patch_display():
+    'Notebook-style live output (display/clear_output) refreshes the window.'
+    import IPython.display as _ipd
+    mods = [_ipd]
+    try:
+        import IPython.core.display as _ipcd
+        mods.append(_ipcd)
     except Exception:
         pass
+    if getattr(_ipd, '_mpl_gui_patched', False):
+        return
+    from matplotlib.figure import Figure as _Figure
+    _orig_display = _ipd.display
+    _orig_clear = _ipd.clear_output
+    def display(*objs, **kw):
+        # With the GUI backend active, display(fig) refreshes the live
+        # window instead of sending output to the frontend (which is
+        # only collected at cell end in org anyway).
+        figs = [o for o in objs if isinstance(o, _Figure)]
+        rest = [o for o in objs if not isinstance(o, _Figure)]
+        if rest:
+            _orig_display(*rest, **kw)
+        if not figs:
+            return
+        if _MPL['gui']:
+            for f in figs:
+                c = f.canvas
+                if c is None or c.manager is None:
+                    continue
+                try:
+                    c.draw_idle()
+                except Exception:
+                    pass
+                c.flush_events()  # may raise KeyboardInterrupt (window closed)
+        else:
+            _orig_display(*figs, **kw)
+    def clear_output(*a, **kw):
+        'No output area to clear while live windows are up.'
+        if not _MPL['gui']:
+            return _orig_clear(*a, **kw)
+    for m in mods:
+        if hasattr(m, 'display'):
+            m.display = display
+        if hasattr(m, 'clear_output'):
+            m.clear_output = clear_output
+    _ipd._mpl_gui_patched = True
+
+def _mpl_wrap_flush(cls):
+    fn = getattr(cls, 'flush_events', None)
+    if fn is None or getattr(fn, '_mpl_interrupt', False):
+        return
+    impl = None
+    for k in cls.__mro__:
+        try:
+            d = vars(k)
+        except Exception:
+            continue
+        if 'flush_events' in d:
+            impl = d['flush_events']
+            break
+    def flush_events(self, *a, **kw):
+        if getattr(self, '_mpl_in_flush', False):
+            # re-entrant call from a backend close handler: just pump
+            try:
+                impl(self, *a, **kw)
+            except Exception:
+                pass
+            return
+        self._mpl_in_flush = True
+        try:
+            try:
+                impl(self, *a, **kw)
+            except Exception:
+                pass  # e.g. the window was just destroyed
+            _MPL['flushes'] += 1
+            if _MPL['closed']:
+                _MPL['closed'].clear()
+                raise KeyboardInterrupt('matplotlib window closed')
+        finally:
+            self._mpl_in_flush = False
+    flush_events._mpl_interrupt = True
+    cls.flush_events = flush_events
+
 mpl_gui()")
 
 (defconst my/jupyter-mpl-epilogue "mpl_inline()")
@@ -2767,6 +2929,80 @@ ox-ipynb export are unaffected."
                                                        (when epi (concat "\n" epi))))
                                params))))
       (funcall fn body params))))
+
+;; Don't execute :interactive jupyter blocks when exporting (html etc.):
+;; the code cell and the last stored results are exported instead. ob-exp
+;; binds `org-babel-exp-reference-buffer' exactly while processing an
+;; export, so normal execution, tangling and ox-ipynb are unaffected.
+(defun my/babel-interactive-noexport-a (info)
+  "During export, :interactive jupyter blocks get :eval no-export
+so they are not executed; stored results are exported instead."
+  (when (and info
+             (bound-and-true-p org-babel-exp-reference-buffer) ; exporting
+             (string-prefix-p "jupyter" (or (nth 0 info) ""))
+             (let ((v (cdr (assq :interactive (nth 2 info)))))
+               (and v (not (member v '("no" "nil")))))
+             (not (assq :eval (nth 2 info))))  ; respect explicit :eval
+    (setf (nth 2 info) (cons (cons :eval "no-export") (nth 2 info))))
+  info)
+
+(after! ob-jupyter
+  ;; translate :interactive yes into prologue/epilogue at execution time
+  (advice-add 'org-babel-execute:jupyter :around
+              #'my/jupyter-interactive-exec-a)
+  ;; don't run :interactive blocks on export (html etc.)
+  (advice-add 'org-babel-get-src-block-info :filter-return
+              #'my/babel-interactive-noexport-a)
+  ;; header-arg completion
+  (mapc (lambda (v) (when (boundp v)
+           (add-to-list v '(interactive . ((yes no))))))
+        '(org-babel-header-args:jupyter
+          org-babel-header-args:jupyter-python)))
+
+;; --- Live plots in exported notebooks (ipynb) ---
+;; The :interactive blocks get live windows in org via the injected
+;; prologue above, but the exported notebook has no prologue: with the
+;; default inline backend figures render only at cell end. When
+;; exporting to ipynb we therefore prepend a small setup cell that
+;; patches FigureCanvas.flush_events to clear_output(wait=True) +
+;; display(fig): the same loop code (draw_idle + flush_events) then
+;; updates the figure live while the cell runs, in any Jupyter frontend,
+;; without needing ipympl (with %matplotlib widget the kernel cannot
+;; send image updates while a synchronous loop blocks it).
+(defconst my/ox-ipynb-live-plot-setup-code
+  "import matplotlib.backend_bases as _bb
+if not getattr(_bb.FigureCanvasBase.flush_events, '_nb_live', False):
+    def _nb_live_flush(self, *a, **kw):
+        try:
+            import matplotlib
+            if 'inline' in matplotlib.get_backend():
+                from IPython.display import clear_output, display
+                clear_output(wait=True)
+                display(self.figure)
+        except Exception:
+            pass
+    _nb_live_flush._nb_live = True
+    _bb.FigureCanvasBase.flush_events = _nb_live_flush
+")
+
+(defun my/ox-ipynb-live-plot-setup-cell ()
+  "Prepend a live-plot setup cell when exporting to ipynb.
+Only added if the buffer has an :interactive jupyter-python block.
+Meant for `ox-ipynb-preprocess-hook' (runs on the export buffer copy,
+the org file is not modified)."
+  (when (save-excursion
+          (goto-char (point-min))
+          (re-search-forward
+           "#\\+begin_src jupyter-python[^\n]*:interactive" nil t))
+    (goto-char (point-min))
+    (when (re-search-forward "#\\+begin_src" nil t)
+      (goto-char (match-beginning 0))
+      (insert (concat "#+begin_src jupyter-python\n"
+                      "# Live-updating plots: code that pumps the canvas with\n"
+                      "# fig.canvas.draw_idle() / flush_events() (e.g. optimization\n"
+                      "# loops) updates the figure in place while the cell runs.\n"
+                      my/ox-ipynb-live-plot-setup-code
+                      "#+end_src\n\n")))))
 #+end_src
 
 *** Setup popup position
