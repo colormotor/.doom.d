@@ -2712,7 +2712,7 @@ When exporting to ipynb, a small setup cell is prepended (only if the file has ~
 
 The injected prologue also integrates the GUI event loop with the kernel (as ~%gui osx~ / ~%gui tk~ do in a notebook), so plot windows stay responsive and closable also after the block has finished (without this the window freezes/beachballs at the end of the iteration), and closing a window interrupts the running block. This is platform aware: ~MacOSX~ backend + cocoa (~osx~) integration on macOS, ~TkAgg~ + ~tk~ on Linux. Set the ~EMACS_MPL_BACKEND~ env var to override (e.g. ~TkAgg~, ~qtagg~).
 
-At the end of the block the plot windows are closed automatically and the last frame is embedded as a PNG in the results, so no ~plt.close~ is needed in the block code (closing a window from code mid-loop counts as an interrupt instead). Notebook-style live-output code (~clear_output(wait=True)~ + ~display(fig)~ in the loop) also works under org: while the GUI backend is active, ~display(fig)~ refreshes the live window and ~clear_output~ is a no-op, so the exact same code live-updates in a browser notebook (native behavior) and in org. NOTE: changes to this section need the elisp to be reloaded (~doom/reload~ or restart Emacs) — re-running a jupyter block is NOT enough, the prologue is injected from the in-memory constant. To check which version is active, run ~print(_MPL['v'])~ in a block right after an ~:interactive~ block (a ~NameError~ or missing ~v~ key means the old prologue is still loaded; current version is 3).
+At the end of the block the plot windows are closed automatically and the last frame is embedded as a PNG in the results, so no ~plt.close~ is needed in the block code (closing a window from code mid-loop counts as an interrupt instead). Notebook-style live-output code (~clear_output(wait=True)~ + ~display(fig)~ in the loop) also works under org: while the GUI backend is active, ~display(fig)~ refreshes the live window and ~clear_output~ is a no-op, so the exact same code live-updates in a browser notebook (native behavior) and in org. The last ~display~ed figure is snapshotted, so the final frame is embedded under ~#+RESULTS~ also when the code closes the figure at the end (~plt.close(fig)~, as notebook code typically does to avoid a duplicate static image). NOTE: changes to this section need the elisp to be reloaded (~doom/reload~ or restart Emacs) — re-running a jupyter block is NOT enough, the prologue is injected from the in-memory constant. To check which version is active, run ~print(_MPL['v'])~ in a block right after an ~:interactive~ block (a ~NameError~ or missing ~v~ key means the old prologue is still loaded; current version is 4).
 #+begin_src emacs-lisp
 ;; --- Live matplotlib windows for jupyter blocks: :interactive yes ---
 ;; Kernels launched by emacs-jupyter inherit Emacs's environment, so this
@@ -2721,7 +2721,7 @@ At the end of the block the plot windows are closed automatically and the last f
 (setenv "EMACS_JUPYTER" "1")
 
 (defconst my/jupyter-mpl-prologue
-  "_MPL = {'v': 3, 'closed': [], 'gui': False, 'hooks': False, 'flushes': 0}
+  "_MPL = {'v': 4, 'closed': [], 'gui': False, 'hooks': False, 'flushes': 0, 'last_png': None}
 
 def mpl_gui(backend=None):
     'Switch to a live GUI backend (plot windows update in real time).'
@@ -2770,12 +2770,22 @@ def mpl_inline():
         if ip is not None:
             # re-registers the PNG formatter and the cell-end flush
             ip.run_line_magic('matplotlib', 'inline')
+        had_figs = bool(plt.get_fignums())
         plt.show()
+        if not had_figs and _MPL['last_png']:
+            # figure was closed by the code (e.g. plt.close(fig) after
+            # display): embed the last displayed frame instead
+            try:
+                from IPython.display import Image as _Img, display as _disp
+                _disp(_Img(data=_MPL['last_png'], format='png'))
+            except Exception as e:
+                print('mpl_inline: snapshot embed failed (%s)' % e)
     except Exception as e:
         print('mpl_inline: %s' % e)
     finally:
         plt.close('all')  # make sure no GUI windows survive the block
         _MPL['closed'].clear()
+        _MPL['last_png'] = None
 
 def _mpl_watch():
     'Closing a plot window interrupts the running cell.'
@@ -2795,7 +2805,9 @@ def _mpl_watch():
         if ip is not None:
             # windows closed while no cell is running must not kill the
             # next cell
-            ip.events.register('pre_run_cell', lambda _info: _MPL['closed'].clear())
+            ip.events.register('pre_run_cell',
+                               lambda _info: (_MPL['closed'].clear(),
+                                              _MPL.__setitem__('last_png', None)))
             # if a cell is aborted (interrupt or error) the epilogue never
             # runs: still close the windows and restore inline rendering
             def _auto_restore(_result):
@@ -2849,6 +2861,16 @@ def _mpl_patch_display():
                 except Exception:
                     pass
                 c.flush_events()  # may raise KeyboardInterrupt (window closed)
+            # snapshot the last displayed figure so the epilogue can embed
+            # it even if the code closes the figure (plt.close(fig)) at the
+            # end, as notebook-style code typically does
+            try:
+                import io
+                buf = io.BytesIO()
+                figs[-1].savefig(buf, format='png')
+                _MPL['last_png'] = buf.getvalue()
+            except Exception:
+                pass
         else:
             _orig_display(*figs, **kw)
     def clear_output(*a, **kw):
@@ -2997,7 +3019,8 @@ the org file is not modified)."
     (goto-char (point-min))
     (when (re-search-forward "#\\+begin_src" nil t)
       (goto-char (match-beginning 0))
-      (insert (concat "#+begin_src jupyter-python\n"
+      (insert (concat "#+attr_ipynb: :jupyter (:source_hidden t)\n"
+                      "#+begin_src jupyter-python\n"
                       "# Live-updating plots: code that pumps the canvas with\n"
                       "# fig.canvas.draw_idle() / flush_events() (e.g. optimization\n"
                       "# loops) updates the figure in place while the cell runs.\n"
